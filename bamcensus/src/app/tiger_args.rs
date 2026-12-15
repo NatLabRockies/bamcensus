@@ -32,6 +32,9 @@ pub struct TigerAppCli {
     /// optional CSV file path to write results; prints to stdout if omitted
     #[arg(long)]
     pub output_file: Option<String>,
+    /// maximum number of concurrent TIGER/Line downloads
+    #[arg(long, default_value = "8")]
+    pub max_concurrency: std::num::NonZeroUsize,
 }
 
 #[derive(Serialize)]
@@ -53,12 +56,13 @@ impl TigerAppCli {
         let geometry = parse_geometry_input(&self.polygon).unwrap();
         let builder = TigerResourceBuilder::new(self.year).unwrap();
         let client = build_retry_client();
-        let resolved = spatial_resolver::resolve_polygon(
+        let resolved = spatial_resolver::resolve_polygon_with_concurrency(
             &client,
             &builder,
             &geometry,
             self.output_resolution,
             predicate,
+            self.max_concurrency.get(),
         )
         .await
         .unwrap();
@@ -88,5 +92,52 @@ impl TigerAppCli {
                 writer.flush().unwrap();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_max_concurrency_flag() {
+        let default_cli = TigerAppCli::try_parse_from([
+            "tiger-app",
+            "--polygon",
+            "POLYGON((0 0, 1 0, 1 1, 0 1, 0 0))",
+            "-o",
+            "block",
+            "--year",
+            "2020",
+        ])
+        .unwrap();
+        assert_eq!(default_cli.max_concurrency.get(), 8);
+
+        let serial_cli = TigerAppCli::try_parse_from([
+            "tiger-app",
+            "--polygon",
+            "POLYGON((0 0, 1 0, 1 1, 0 1, 0 0))",
+            "-o",
+            "block",
+            "--year",
+            "2020",
+            "--max-concurrency",
+            "1",
+        ])
+        .unwrap();
+        assert_eq!(serial_cli.max_concurrency.get(), 1);
+
+        assert!(TigerAppCli::try_parse_from([
+            "tiger-app",
+            "--polygon",
+            "POLYGON((0 0, 1 0, 1 1, 0 1, 0 0))",
+            "-o",
+            "block",
+            "--year",
+            "2020",
+            "--max-concurrency",
+            "0",
+        ])
+        .is_err());
     }
 }

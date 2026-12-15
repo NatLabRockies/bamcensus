@@ -10,6 +10,9 @@ use shapefile::Shape;
 use std::borrow::Cow;
 use std::collections::HashSet;
 
+/// Default maximum number of concurrent TIGER/Line archive downloads.
+pub const DEFAULT_MAX_CONCURRENCY: usize = 8;
+
 /// Geometries selected at the requested level and conservative parent GEOIDs
 /// suitable for broader data queries.
 pub struct ResolvedRegion {
@@ -33,6 +36,30 @@ pub async fn resolve_polygon(
     target_type: GeoidType,
     predicate: SpatialPredicate,
 ) -> Result<ResolvedRegion, String> {
+    resolve_polygon_with_concurrency(
+        client,
+        builder,
+        query_geom,
+        target_type,
+        predicate,
+        DEFAULT_MAX_CONCURRENCY,
+    )
+    .await
+}
+
+/// Resolve a polygon to TIGER geometries and GEOIDs with a caller-specified
+/// maximum number of concurrent TIGER/Line archive downloads.
+pub async fn resolve_polygon_with_concurrency(
+    client: &ClientWithMiddleware,
+    builder: &TigerResourceBuilder,
+    query_geom: &Geometry<f64>,
+    target_type: GeoidType,
+    predicate: SpatialPredicate,
+    max_concurrency: usize,
+) -> Result<ResolvedRegion, String> {
+    if max_concurrency == 0 {
+        return Err("max_concurrency must be at least 1".to_string());
+    }
     let region = RegionFilter::new_geometry(query_geom.clone(), predicate)?;
     let RegionFilter::Geometry { geometry, .. } = region else {
         unreachable!()
@@ -84,7 +111,7 @@ pub async fn resolve_polygon(
         } else {
             None
         };
-        let rows = load_resources(client, resources, &query, bounds, mode).await?;
+        let rows = load_resources(client, resources, &query, bounds, mode, max_concurrency).await?;
         if target_type == GeoidType::State {
             return Ok(result_from_matches(rows));
         }
@@ -95,7 +122,15 @@ pub async fn resolve_polygon(
 
     if target_type == GeoidType::Place {
         let resources = resources_for(builder, target_type, &states)?;
-        let rows = load_resources(client, resources, &query, bounds, Some(predicate)).await?;
+        let rows = load_resources(
+            client,
+            resources,
+            &query,
+            bounds,
+            Some(predicate),
+            max_concurrency,
+        )
+        .await?;
         return Ok(ResolvedRegion {
             matched_geometries: rows,
             parent_geoids: states,
@@ -113,14 +148,22 @@ pub async fn resolve_polygon(
     } else {
         None
     };
-    let counties = load_resources(client, resources, &query, bounds, mode).await?;
+    let counties = load_resources(client, resources, &query, bounds, mode, max_concurrency).await?;
     if target_type == GeoidType::County {
         return Ok(result_from_matches(counties));
     }
     let parent_geoids: Vec<_> = counties.into_iter().map(|(geoid, _)| geoid).collect();
+
     let resources = resources_for(builder, target_type, &parent_geoids)?;
-    let matched_geometries =
-        load_resources(client, resources, &query, bounds, Some(predicate)).await?;
+    let matched_geometries = load_resources(
+        client,
+        resources,
+        &query,
+        bounds,
+        Some(predicate),
+        max_concurrency,
+    )
+    .await?;
     Ok(ResolvedRegion {
         matched_geometries,
         parent_geoids,
@@ -198,6 +241,7 @@ async fn load_resources(
     query: &MultiPolygon<f64>,
     bounds: Rect<f64>,
     predicate: Option<SpatialPredicate>,
+    max_concurrency: usize,
 ) -> Result<Vec<(Geoid, Geometry<f64>)>, String> {
     let rows = stream::iter(resources.into_iter().map(|resource| async move {
         read_resource(client, &resource, |shape, record| {
@@ -219,7 +263,7 @@ async fn load_resources(
         .await
         .map_err(|e| format!("{}: {e}", resource.uri))
     }))
-    .buffer_unordered(8)
+    .buffer_unordered(max_concurrency)
     .try_collect::<Vec<_>>()
     .await?;
     let mut rows: Vec<_> = rows.into_iter().flatten().collect();
