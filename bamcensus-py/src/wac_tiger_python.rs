@@ -68,7 +68,7 @@ pub fn run_wac_tiger_python<'a>(
         .join_dataset
         .into_iter()
         .map(|row| {
-            let dict = PyDict::new_bound(py);
+            let dict = PyDict::new(py);
             let state = row.geoid.to_state().geoid_string();
             dict.set_item("source_year", result.selected_years.get(&state).copied())?;
             dict.set_item("geoid", row.geoid.to_string())?;
@@ -78,6 +78,5 @@ pub fn run_wac_tiger_python<'a>(
             Ok(dict)
         })
         .collect::<PyResult<Vec<_>>>()?;
-    let out_list = PyList::new_bound(py, vals);
-    Ok(out_list)
+    PyList::new(py, vals)
 }

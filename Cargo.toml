@@ -23,6 +23,7 @@ geojson = { version = "1.0.0" }
 itertools = { version = "0.15.0" }
 kdam = "0.6.4"
 log = "0.4.35"
+pyo3 = { version = "0.30.1", features = ["extension-module", "abi3-py310"] }
 rayon = "1.12.0"
 reqwest = { version = "0.13.5", features = ["json"] }
 reqwest-middleware = { version = "0.5.2", features = ["json"] }

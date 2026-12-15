@@ -82,28 +82,27 @@ pub fn run_acs_tiger_python<'a>(
         .join_dataset
         .into_iter()
         .map(|row| {
-            let dict: Bound<'_, PyDict> = PyDict::new_bound(py);
+            let dict: Bound<'_, PyDict> = PyDict::new(py);
             let value_json = row.acs_value.value;
 
             dict.set_item("geoid", row.geoid.to_string())?;
             dict.set_item("name", row.acs_value.name)?;
             match value_json {
-                serde_json::Value::Null => dict.set_item("value", PyNone::get_bound(py)),
-                serde_json::Value::Bool(b) => dict.set_item("value", b.to_object(py)),
+                serde_json::Value::Null => dict.set_item("value", PyNone::get(py)),
+                serde_json::Value::Bool(b) => dict.set_item("value", b),
                 serde_json::Value::Number(n) => match (n.as_f64(), n.as_i64()) {
-                    (None, Some(i)) => dict.set_item("value", i.to_object(py)),
-                    (Some(f), None) => dict.set_item("value", f.to_object(py)),
+                    (None, Some(i)) => dict.set_item("value", i),
+                    (Some(f), None) => dict.set_item("value", f),
                     _ => Err(PyException::new_err(format!(
                         "cannot convert JSON Number to Python representation: {n}"
                     ))),
                 },
-                serde_json::Value::String(s) => dict.set_item("value", s.to_object(py)),
+                serde_json::Value::String(s) => dict.set_item("value", s),
                 _ => dict.set_item("value", value_json.to_string()),
             }?;
             dict.set_item("geometry", row.geometry.to_wkt().to_string())?;
             Ok(dict)
         })
         .collect::<PyResult<Vec<_>>>()?;
-    let out_list = PyList::new_bound(py, vals);
-    Ok(out_list)
+    PyList::new(py, vals)
 }
