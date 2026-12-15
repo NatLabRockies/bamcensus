@@ -62,11 +62,9 @@ impl RegionFilter {
     /// longitude/latitude coordinates.
     pub fn normalize_geometry(geometry: Geometry<f64>) -> Result<Geometry<f64>, String> {
         let geometry = match geometry {
-            Geometry::GeometryCollection(collection) => {
-                Geometry::MultiPolygon(Self::normalize_polygonal_geometry(
-                    Geometry::GeometryCollection(collection),
-                )?)
-            }
+            Geometry::GeometryCollection(collection) => Geometry::MultiPolygon(
+                Self::normalize_polygonal_geometry(Geometry::GeometryCollection(collection))?,
+            ),
             other => {
                 validate_geometry(&other)?;
                 other
