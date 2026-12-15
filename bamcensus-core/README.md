@@ -34,14 +34,13 @@ The existing `build_retry_client()` and `build_retry_client_from(client, max_ret
 helpers remain available.
 
 ```rust
-use bamcensus_core::ops::http::{build_client, ExponentialBackoff, RetryConfig};
+use bamcensus_core::model::http::RetryClient;
 use std::time::Duration;
 
-let client = build_client(RetryConfig::Custom {
-    builder: ExponentialBackoff::builder()
-        .retry_bounds(Duration::from_millis(500), Duration::from_secs(30)),
-    max_retries: 5,
-});
+let client = RetryClient::builder()
+    .with_retry_bounds(Duration::from_millis(500), Duration::from_secs(30))
+    .with_max_retries(5)
+    .build();
 ```
 
 Retries use `reqwest-retry`'s transient HTTP/network error classification.

@@ -1,6 +1,6 @@
 use super::region_args::RegionCliArgs;
 use bamcensus_core::model::identifier::{GeoidType, HasGeoidString};
-use bamcensus_core::ops::http::build_retry_client;
+use bamcensus_core::ops::http::RetryClient;
 use bamcensus_tiger::model::TigerResourceBuilder;
 use bamcensus_tiger::ops::geometry_io::parse_geometry_input;
 use bamcensus_tiger::ops::spatial_resolver;
@@ -35,6 +35,9 @@ pub struct TigerAppCli {
     /// maximum number of concurrent TIGER/Line downloads (defaults to 8)
     #[arg(long)]
     pub max_concurrency: Option<std::num::NonZeroUsize>,
+    /// maximum number of retries for transient HTTP and streaming failures (defaults to 3)
+    #[arg(long)]
+    pub max_retries: Option<u32>,
 }
 
 #[derive(Serialize)]
@@ -55,7 +58,9 @@ impl TigerAppCli {
         let predicate = region_args.parse_predicate().unwrap();
         let geometry = parse_geometry_input(&self.polygon).unwrap();
         let builder = TigerResourceBuilder::new(self.year).unwrap();
-        let client = build_retry_client();
+        let client = RetryClient::builder()
+            .with_optional_max_retries(self.max_retries)
+            .build();
         let resolved = spatial_resolver::resolve_polygon(
             &client,
             &builder,
@@ -100,7 +105,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_max_concurrency_flag() {
+    fn parses_max_concurrency_and_max_retries_flags() {
         let default_cli = TigerAppCli::try_parse_from([
             "tiger-app",
             "--polygon",
@@ -112,6 +117,7 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(default_cli.max_concurrency, None);
+        assert_eq!(default_cli.max_retries, None);
 
         let serial_cli = TigerAppCli::try_parse_from([
             "tiger-app",
@@ -123,9 +129,12 @@ mod tests {
             "2020",
             "--max-concurrency",
             "1",
+            "--max-retries",
+            "0",
         ])
         .unwrap();
         assert_eq!(serial_cli.max_concurrency, std::num::NonZeroUsize::new(1));
+        assert_eq!(serial_cli.max_retries, Some(0));
 
         assert!(TigerAppCli::try_parse_from([
             "tiger-app",

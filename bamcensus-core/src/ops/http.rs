@@ -1,28 +1,64 @@
+pub use crate::model::http::{RetryBuilder, RetryClient, RetryConfig, DEFAULT_MAX_RETRIES};
 use reqwest::Client;
 use reqwest_middleware::ClientBuilder;
 pub use reqwest_middleware::ClientWithMiddleware;
-use reqwest_retry::RetryTransientMiddleware;
 pub use reqwest_retry::{
     policies::{ExponentialBackoff, ExponentialBackoffBuilder},
     Jitter,
 };
+use reqwest_retry::{RetryDecision, RetryPolicy, RetryTransientMiddleware};
+use std::future::Future;
+use std::time::SystemTime;
 
-pub const DEFAULT_MAX_RETRIES: u32 = 3;
-
-/// Retry configuration for ACS, LODES, and TIGER HTTP requests.
-#[derive(Default)]
-pub enum RetryConfig {
-    /// Do not install retry middleware.
-    Disabled,
-    /// Use the crate's default backoff with three retries (four total attempts).
-    #[default]
-    Default,
-    /// Use caller-specified intervals, jitter, base, and retry count.
-    Custom {
-        builder: ExponentialBackoffBuilder,
-        max_retries: u32,
-    },
+/// Error classification for [`retry_transient`] and [`retry_transient_with`].
+#[derive(Debug)]
+pub enum TransientError<E> {
+    /// Failure that may succeed on a subsequent attempt (e.g. mid-stream drop).
+    Transient(E),
+    /// Non-retryable failure (e.g. HTTP 404 or local I/O error).
+    Permanent(E),
 }
+
+/// Retry an async operation with exponential backoff when it returns
+/// [`TransientError::Transient`], using [`DEFAULT_MAX_RETRIES`].
+pub async fn retry_transient<T, E, F, Fut>(op: F) -> Result<T, E>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<T, TransientError<E>>>,
+{
+    let policy = ExponentialBackoff::builder().build_with_max_retries(DEFAULT_MAX_RETRIES);
+    retry_transient_with(&policy, op).await
+}
+
+/// Retry an async operation with a caller-provided [`RetryPolicy`] when it
+/// returns [`TransientError::Transient`].
+pub async fn retry_transient_with<T, E, P, F, Fut>(policy: &P, mut op: F) -> Result<T, E>
+where
+    P: RetryPolicy,
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<T, TransientError<E>>>,
+{
+    let started_at = SystemTime::now();
+    let mut past_retries = 0;
+    loop {
+        match op().await {
+            Ok(val) => return Ok(val),
+            Err(TransientError::Permanent(err)) => return Err(err),
+            Err(TransientError::Transient(err)) => {
+                match policy.should_retry(started_at, past_retries) {
+                    RetryDecision::Retry { execute_after } => {
+                        past_retries += 1;
+                        if let Ok(delay) = execute_after.duration_since(SystemTime::now()) {
+                            tokio::time::sleep(delay).await;
+                        }
+                    }
+                    RetryDecision::DoNotRetry => return Err(err),
+                }
+            }
+        }
+    }
+}
+
 /// Build an HTTP client with disabled, default, or custom retries.
 ///
 /// ```
@@ -197,5 +233,36 @@ mod tests {
             )
             .await;
         }
+    }
+
+    #[tokio::test]
+    async fn retry_transient_with_retries_transient_only() {
+        let policy = ExponentialBackoff::builder()
+            .retry_bounds(Duration::from_millis(1), Duration::from_millis(10))
+            .build_with_max_retries(2);
+
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let ok = retry_transient_with(&policy, || {
+            let count = attempts.fetch_add(1, Ordering::SeqCst);
+            async move {
+                if count < 2 {
+                    Err(TransientError::Transient("stream drop"))
+                } else {
+                    Ok("complete")
+                }
+            }
+        })
+        .await;
+        assert_eq!(ok.unwrap(), "complete");
+        assert_eq!(attempts.load(Ordering::SeqCst), 3);
+
+        let perm_attempts = Arc::new(AtomicUsize::new(0));
+        let err: Result<(), &str> = retry_transient_with(&policy, || {
+            perm_attempts.fetch_add(1, Ordering::SeqCst);
+            async move { Err(TransientError::Permanent("404")) }
+        })
+        .await;
+        assert_eq!(err.unwrap_err(), "404");
+        assert_eq!(perm_attempts.load(Ordering::SeqCst), 1);
     }
 }

@@ -2,17 +2,18 @@ use crate::model::TigerResource;
 use crate::model::TigerResourceBuilder;
 use bamcensus_core::model::identifier::Geoid;
 use bamcensus_core::model::identifier::GeoidType;
+use bamcensus_core::ops::http::{RetryClient, TransientError};
 use futures::{stream, StreamExt};
 use geo_types::Geometry;
 use itertools::Itertools;
 use kdam::BarExt;
 use log;
-use reqwest_middleware::ClientWithMiddleware;
+use reqwest::StatusCode;
 use shapefile::dbase::Record;
 use shapefile::{dbase, Shape, ShapeReader};
 use std::collections::HashSet;
 use std::fs::{self, File};
-use std::io::{Cursor, Read};
+use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tokio::io::AsyncWriteExt;
@@ -28,7 +29,7 @@ const MAX_CONCURRENT_DOWNLOADS: usize = 8;
 /// tooling to stream these data sources, so here we chose to download
 /// the archives, unpack, and then load from the extracted file paths.
 pub async fn run(
-    client: &ClientWithMiddleware,
+    client: &RetryClient,
     builder: &TigerResourceBuilder,
     geoids: &[&Geoid],
 ) -> Result<Vec<Result<Vec<(Geoid, Geometry)>, String>>, String> {
@@ -72,7 +73,7 @@ pub async fn run(
 }
 
 pub(crate) async fn read_resource<T>(
-    client: &ClientWithMiddleware,
+    client: &RetryClient,
     resource: &TigerResource,
     select: impl Fn(Shape, Record) -> Result<Option<T>, String>,
 ) -> Result<Vec<T>, String> {
@@ -95,10 +96,7 @@ pub(crate) async fn read_resource<T>(
     Ok(result)
 }
 
-async fn get_or_download_tiger_zip(
-    client: &ClientWithMiddleware,
-    uri: &str,
-) -> Result<File, String> {
+async fn get_or_download_tiger_zip(client: &RetryClient, uri: &str) -> Result<File, String> {
     if let Some(cache_path) = tiger_cache_path(uri) {
         return get_or_download_cached(client, uri, &cache_path).await;
     }
@@ -120,7 +118,7 @@ async fn get_or_download_tiger_zip(
 }
 
 async fn get_or_download_cached(
-    client: &ClientWithMiddleware,
+    client: &RetryClient,
     uri: &str,
     cache_path: &std::path::Path,
 ) -> Result<File, String> {
@@ -248,34 +246,58 @@ pub(crate) fn get_geoid_from_record(
     Ok(geoid)
 }
 
-async fn download(
-    client: &ClientWithMiddleware,
-    uri: &str,
-    write_file: File,
-) -> Result<(), String> {
-    let mut async_file = tokio::fs::File::from(write_file);
+async fn download(client: &RetryClient, uri: &str, write_file: File) -> Result<(), String> {
+    let write_file = &write_file;
+    client
+        .retry_transient(|| async move {
+            write_file.set_len(0).map_err(|e| {
+                TransientError::Permanent(format!("failed to truncate temp zip file: {e}"))
+            })?;
+            (&*write_file).seek(SeekFrom::Start(0)).map_err(|e| {
+                TransientError::Permanent(format!("failed to rewind temp zip file: {e}"))
+            })?;
+            let attempt_file = write_file.try_clone().map_err(|e| {
+                TransientError::Permanent(format!("failed to clone temp zip file handle: {e}"))
+            })?;
+            let mut async_file = tokio::fs::File::from(attempt_file);
 
-    let mut response = client
-        .get(uri)
-        .send()
+            let response = client.inner().get(uri).send().await.map_err(|e| {
+                TransientError::Transient(format!("failure retrieving TIGER zip archive: {e}"))
+            })?;
+            let status = response.status();
+            if status == StatusCode::TOO_MANY_REQUESTS
+                || status == StatusCode::REQUEST_TIMEOUT
+                || status.is_server_error()
+            {
+                return Err(TransientError::Transient(format!(
+                    "failure retrieving TIGER zip archive: HTTP {} for {uri}",
+                    status.as_u16()
+                )));
+            }
+            let response = response.error_for_status().map_err(|e| {
+                TransientError::Permanent(format!("failure retrieving TIGER zip archive: {e}"))
+            })?;
+            let mut stream = response.bytes_stream();
+
+            while let Some(buf) = stream.next().await {
+                let item = buf.map_err(|e| {
+                    TransientError::Transient(format!("failed to buffer response: {e}"))
+                })?;
+                tokio::io::copy(&mut item.as_ref(), &mut async_file)
+                    .await
+                    .map_err(|e| {
+                        TransientError::Permanent(format!("failed to write response buffer: {e}"))
+                    })?;
+            }
+
+            async_file.flush().await.map_err(|e| {
+                TransientError::Permanent(format!(
+                    "error closing async write connection to temp zip file: {e}"
+                ))
+            })?;
+            Ok(())
+        })
         .await
-        .map_err(|e| format!("failure retrieving TIGER zip archive: {e}"))?
-        .error_for_status()
-        .map_err(|e| format!("failure retrieving TIGER zip archive: {e}"))?
-        .bytes_stream();
-
-    while let Some(buf) = response.next().await {
-        let item = buf.map_err(|e| format!("failed to buffer response: {e}"))?;
-        tokio::io::copy(&mut item.as_ref(), &mut async_file)
-            .await
-            .map_err(|e| format!("failed to write response buffer: {e}"))?;
-    }
-
-    async_file
-        .flush()
-        .await
-        .map_err(|e| format!("error closing async write connection to temp zip file: {e}"))?;
-    Ok(())
 }
 
 fn get_zip_filename(archive: &ZipArchive<File>, suffix: &str) -> Result<String, String> {
@@ -375,7 +397,7 @@ mod tests {
     #[tokio::test]
     async fn failed_responses_do_not_poison_cache() {
         let dir = tempfile::tempdir().unwrap();
-        let client = bamcensus_core::ops::http::build_retry_client();
+        let client = RetryClient::default();
         for (status, body) in [
             ("404 Not Found", b"missing".to_vec()),
             ("200 OK", b"not a zip".to_vec()),
@@ -396,7 +418,7 @@ mod tests {
         let cache = dir.path().join("archive.zip");
         let bytes = archive_bytes();
         let (uri, server) = serve_responses("200 OK", bytes.clone(), 2).await;
-        let client = bamcensus_core::ops::http::build_retry_client();
+        let client = RetryClient::default();
         let (first, second) = tokio::join!(
             get_or_download_cached(&client, &uri, &cache),
             get_or_download_cached(&client, &uri, &cache)
@@ -406,5 +428,121 @@ mod tests {
         server.await.unwrap();
         assert_eq!(fs::read(&cache).unwrap(), bytes);
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[tokio::test]
+    async fn retries_mid_stream_truncation_and_caches_complete_archive() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("archive.zip");
+        let bytes = archive_bytes();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let uri = format!("http://{}/archive.zip", listener.local_addr().unwrap());
+
+        let expected = bytes.clone();
+        let server = tokio::spawn(async move {
+            for attempt in 0..2 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut reader = BufReader::new(&mut socket);
+                let mut line = String::new();
+                loop {
+                    line.clear();
+                    assert!(reader.read_line(&mut line).await.unwrap() > 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                }
+                let headers = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    expected.len()
+                );
+                socket.write_all(headers.as_bytes()).await.unwrap();
+                if attempt == 0 {
+                    socket.write_all(&expected[..10]).await.unwrap();
+                } else {
+                    socket.write_all(&expected).await.unwrap();
+                }
+            }
+        });
+
+        let client = RetryClient::default();
+        get_or_download_cached(&client, &uri, &cache).await.unwrap();
+        server.await.unwrap();
+        assert_eq!(fs::read(&cache).unwrap(), bytes);
+
+        let no_retry_dir = tempfile::tempdir().unwrap();
+        let no_retry_cache = no_retry_dir.path().join("archive.zip");
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let no_retry_uri = format!("http://{}/archive.zip", listener.local_addr().unwrap());
+        let partial = bytes[..10].to_vec();
+        let full_len = bytes.len();
+        let no_retry_server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut reader = BufReader::new(&mut socket);
+            let mut line = String::new();
+            loop {
+                line.clear();
+                assert!(reader.read_line(&mut line).await.unwrap() > 0);
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            let headers = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {full_len}\r\nConnection: close\r\n\r\n"
+            );
+            socket.write_all(headers.as_bytes()).await.unwrap();
+            socket.write_all(&partial).await.unwrap();
+        });
+        let no_retry_client = RetryClient::builder().with_max_retries(0).build();
+        assert!(
+            get_or_download_cached(&no_retry_client, &no_retry_uri, &no_retry_cache)
+                .await
+                .is_err()
+        );
+        no_retry_server.await.unwrap();
+        assert!(!no_retry_cache.exists());
+    }
+
+    #[tokio::test]
+    async fn persistent_503_respects_retry_budget() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("archive.zip");
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let uri = format!("http://{}/archive.zip", listener.local_addr().unwrap());
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let server_attempts = attempts.clone();
+
+        let server = tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                server_attempts.fetch_add(1, Ordering::SeqCst);
+                let mut reader = BufReader::new(&mut socket);
+                let mut line = String::new();
+                loop {
+                    line.clear();
+                    if reader.read_line(&mut line).await.unwrap() == 0 || line == "\r\n" {
+                        break;
+                    }
+                }
+                socket
+                    .write_all(
+                        b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    )
+                    .await
+                    .unwrap();
+            }
+        });
+
+        let client = RetryClient::builder()
+            .with_retry_bounds(Duration::from_millis(1), Duration::from_millis(10))
+            .with_max_retries(1)
+            .build();
+        let result = get_or_download_cached(&client, &uri, &cache).await;
+        assert!(result.is_err());
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        server.abort();
     }
 }

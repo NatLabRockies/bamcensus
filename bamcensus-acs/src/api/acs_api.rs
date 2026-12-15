@@ -1,17 +1,17 @@
 use crate::model::{AcsApiQueryParams, AcsValue, DeserializeGeoidFn};
 use bamcensus_core::model::identifier::Geoid;
+use bamcensus_core::ops::http::{RetryClient, TransientError};
 use futures::{stream, StreamExt};
 use itertools::Itertools;
 use kdam::BarExt;
 use reqwest::StatusCode;
-use reqwest_middleware::ClientWithMiddleware;
 use std::sync::{Arc, Mutex};
 
 const MAX_CONCURRENT_REQUESTS: usize = 8;
 
 /// sets up a run of ACS queries.
 pub async fn batch_run(
-    client: &ClientWithMiddleware,
+    client: &RetryClient,
     queries: &[AcsApiQueryParams],
 ) -> Result<Vec<(Geoid, Vec<AcsValue>)>, String> {
     let pb_builder = kdam::BarBuilder::default()
@@ -57,49 +57,60 @@ pub async fn batch_run(
 /// todo: this is faster than not parallel but we could probably do better if we
 /// remove the awaits and let the coroutines do the work.
 pub async fn run(
-    client: &ClientWithMiddleware,
+    client: &RetryClient,
     query: &AcsApiQueryParams,
 ) -> Result<Vec<(Geoid, Vec<AcsValue>)>, String> {
     let url = query.build_url()?;
 
-    let response = client
-        .get(&url)
-        .send()
-        .await
-        .map_err(|e| format!("failure calling {url}: {e}"))?;
-    let status_code = response.status();
-    match response.error_for_status() {
-        Err(e) => Err(format!(
-            "API request failed with error code {status_code}. error: {e}"
-        )),
-        Ok(r) if r.status() == StatusCode::NO_CONTENT => {
-            Err(format!("requested URL {url} has no content"))
-        }
-        Ok(res) => {
-            let json = res
-                .json::<serde_json::Value>()
-                .await
-                .map_err(|e| format!("failure parsing JSON for response from {url}: {e}"))?;
+    let json = client
+        .retry_transient(|| async {
+            let response =
+                client.inner().get(&url).send().await.map_err(|e| {
+                    TransientError::Transient(format!("failure calling {url}: {e}"))
+                })?;
+            let status_code = response.status();
+            if status_code == StatusCode::TOO_MANY_REQUESTS
+                || status_code == StatusCode::REQUEST_TIMEOUT
+                || status_code.is_server_error()
+            {
+                return Err(TransientError::Transient(format!(
+                    "API request failed with error code {status_code}"
+                )));
+            }
+            match response.error_for_status() {
+                Err(e) => Err(TransientError::Permanent(format!(
+                    "API request failed with error code {status_code}. error: {e}"
+                ))),
+                Ok(r) if r.status() == StatusCode::NO_CONTENT => Err(TransientError::Permanent(
+                    format!("requested URL {url} has no content"),
+                )),
+                Ok(res) => res.json::<serde_json::Value>().await.map_err(|e| {
+                    let msg = format!("failure parsing JSON for response from {url}: {e}");
+                    if e.is_decode() {
+                        TransientError::Permanent(msg)
+                    } else {
+                        TransientError::Transient(msg)
+                    }
+                }),
+            }
+        })
+        .await?;
 
-            // confirm the correct column names in the response arrays before deserializing
-            validate_header(query, &json)?;
+    // confirm the correct column names in the response arrays before deserializing
+    validate_header(query, &json)?;
 
-            let deserialize_fn = query.for_query.build_deserialize_geoid_fn();
-            let n_for_cols = query.for_query.response_column_count();
+    let deserialize_fn = query.for_query.build_deserialize_geoid_fn();
+    let n_for_cols = query.for_query.response_column_count();
 
-            let result = json
-                .as_array()
-                .ok_or_else(|| String::from("JSON response root must be array"))?
-                .iter()
-                .skip(1) // skip the header!
-                .map(move |row| {
-                    deserialize(row, &query.get_query, n_for_cols, deserialize_fn.clone())
-                })
-                .collect::<Result<Vec<_>, String>>()?;
+    let result = json
+        .as_array()
+        .ok_or_else(|| String::from("JSON response root must be array"))?
+        .iter()
+        .skip(1) // skip the header!
+        .map(move |row| deserialize(row, &query.get_query, n_for_cols, deserialize_fn.clone()))
+        .collect::<Result<Vec<_>, String>>()?;
 
-            Ok(result)
-        }
-    }
+    Ok(result)
 }
 
 fn validate_header(query: &AcsApiQueryParams, response: &serde_json::Value) -> Result<(), String> {

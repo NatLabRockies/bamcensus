@@ -3,12 +3,12 @@ use crate::ops::lodes_agg;
 use bamcensus_core::{
     model::identifier::{Geoid, GeoidType},
     ops::agg::NumericAggregation,
+    ops::http::{RetryClient, TransientError},
 };
 use csv::ReaderBuilder;
 use flate2::read::GzDecoder;
 use futures::{stream, StreamExt};
 use kdam::BarExt;
-use reqwest_middleware::ClientWithMiddleware;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -31,31 +31,45 @@ pub struct LodesWacResponse {
 /// - `Ok(None)` if the URL returns a 404 (not found, will trigger fallback)
 /// - `Err(String)` for other errors that should not trigger fallback
 async fn try_fetch_lodes_data(
-    client: &ClientWithMiddleware,
+    client: &RetryClient,
     url: &str,
     wac_segments: &[WacSegment],
 ) -> Result<Option<Vec<(Geoid, Vec<WacValue>)>>, String> {
-    let res = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|e| format!("failure sending LODES HTTP request: {e}"))?;
+    let Some(gzip_bytes) = client
+        .retry_transient(|| async move {
+            let res = client.inner().get(url).send().await.map_err(|e| {
+                TransientError::Transient(format!("failure sending LODES HTTP request: {e}"))
+            })?;
 
-    // Handle 404 as a recoverable error (state/year not available)
-    if res.status() == 404 {
+            let status = res.status();
+            // Handle 404 as a recoverable error (state/year not available)
+            if status == 404 {
+                return Ok(None);
+            }
+            if status == 429 || status == 408 || status.is_server_error() {
+                return Err(TransientError::Transient(format!(
+                    "LODES HTTP error {}: {}",
+                    status.as_u16(),
+                    url
+                )));
+            }
+            if !status.is_success() {
+                return Err(TransientError::Permanent(format!(
+                    "LODES HTTP error {}: {}",
+                    status.as_u16(),
+                    url
+                )));
+            }
+
+            let bytes = res.bytes().await.map_err(|e| {
+                TransientError::Transient(format!("failure reading response body: {e}"))
+            })?;
+            Ok(Some(bytes))
+        })
+        .await?
+    else {
         return Ok(None);
-    }
-
-    // Fail on other HTTP errors
-    let status = res.status();
-    if !status.is_success() {
-        return Err(format!("LODES HTTP error {}: {}", status.as_u16(), url));
-    }
-
-    let gzip_bytes = res
-        .bytes()
-        .await
-        .map_err(|e| format!("failure reading response body: {e}"))?;
+    };
 
     let mut reader = ReaderBuilder::new().from_reader(GzDecoder::new(&gzip_bytes[..]));
     let mut result = vec![];
@@ -90,7 +104,7 @@ async fn try_fetch_lodes_data(
 /// - `Ok(None)` if all candidate queries are unavailable or return 404
 /// - `Err(String)` if a fatal error occurs
 async fn run_with_fallback(
-    client: &ClientWithMiddleware,
+    client: &RetryClient,
     query: &LodesQuery,
     fallback_policy: FallbackPolicy,
     wac_segments: &[WacSegment],
@@ -137,7 +151,7 @@ async fn run_with_fallback(
 /// requested WacSegment. the entire dataset is aggregated to the requested
 /// output GeoidType, which should be
 pub async fn run_wac(
-    client: &ClientWithMiddleware,
+    client: &RetryClient,
     queries: &[LodesQuery],
     wac_segments: &[WacSegment],
     agg: Option<(GeoidType, NumericAggregation)>,
@@ -162,7 +176,7 @@ pub async fn run_wac(
 /// * `agg` - Optional aggregation specification
 /// * `fallback_policy` - Policy for handling unavailable state/year combinations
 pub async fn run_wac_with_fallback(
-    client: &ClientWithMiddleware,
+    client: &RetryClient,
     queries: &[LodesQuery],
     wac_segments: &[WacSegment],
     agg: Option<(GeoidType, NumericAggregation)>,
@@ -179,7 +193,7 @@ pub async fn run_wac_with_fallback(
 /// Aggregation changes the rows but does not change their source-year metadata.
 /// Returns an error if queries select multiple source years for the same state.
 pub async fn run_wac_with_fallback_and_metadata(
-    client: &ClientWithMiddleware,
+    client: &RetryClient,
     queries: &[LodesQuery],
     wac_segments: &[WacSegment],
     agg: Option<(GeoidType, NumericAggregation)>,
@@ -189,7 +203,7 @@ pub async fn run_wac_with_fallback_and_metadata(
 }
 
 async fn run_wac_queries(
-    client: &ClientWithMiddleware,
+    client: &RetryClient,
     queries: &[LodesQuery],
     wac_segments: &[WacSegment],
     agg: Option<(GeoidType, NumericAggregation)>,
@@ -299,7 +313,7 @@ mod tests {
         gzip.finish().unwrap()
     }
 
-    async fn mock_client() -> (ClientWithMiddleware, tokio::task::JoinHandle<()>) {
+    async fn mock_client() -> (RetryClient, tokio::task::JoinHandle<()>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let client = ClientBuilder::new(reqwest_middleware::reqwest::Client::new())
@@ -309,7 +323,8 @@ mod tests {
                 *request.url_mut() = format!("{base}{}", request.url().path()).parse().unwrap();
                 RequestBuilder::from_parts(client, request)
             })
-            .build();
+            .build()
+            .into();
         let server = tokio::spawn(async move {
             loop {
                 let (mut socket, _) = listener.accept().await.unwrap();
@@ -467,6 +482,52 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(rows.len(), 4);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn persistent_503_respects_retry_budget() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::time::Duration;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!(
+            "http://{}/ri_wac_S000_JT00_2021.csv.gz",
+            listener.local_addr().unwrap()
+        );
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let server_attempts = attempts.clone();
+
+        let server = tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                server_attempts.fetch_add(1, Ordering::SeqCst);
+                let mut reader = BufReader::new(&mut socket);
+                let mut line = String::new();
+                loop {
+                    line.clear();
+                    if reader.read_line(&mut line).await.unwrap() == 0 || line == "\r\n" {
+                        break;
+                    }
+                }
+                socket
+                    .write_all(
+                        b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    )
+                    .await
+                    .unwrap();
+            }
+        });
+
+        let client = RetryClient::builder()
+            .with_retry_bounds(Duration::from_millis(1), Duration::from_millis(10))
+            .with_max_retries(1)
+            .build();
+        let err = try_fetch_lodes_data(&client, &url, &[WacSegment::C000])
+            .await
+            .unwrap_err();
+        assert!(err.contains("503"), "{err}");
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
         server.abort();
     }
 }

@@ -3,7 +3,7 @@ use bamcensus_acs::api::acs_api;
 use bamcensus_acs::model::{AcsApiQueryParams, AcsGeoidQuery, AcsType, AcsValue};
 use bamcensus_core::model::identifier::{Geoid, GeoidType};
 use bamcensus_core::model::spatial::RegionFilter;
-use bamcensus_core::ops::http::{build_retry_client, ClientWithMiddleware};
+use bamcensus_core::ops::http::RetryClient;
 use bamcensus_tiger::model::TigerResourceBuilder;
 use bamcensus_tiger::ops::{spatial_resolver, tiger_api};
 use geo::Geometry;
@@ -79,20 +79,20 @@ pub async fn run(query: &AcsApiQueryParams) -> Result<AcsTigerResponse, String> 
 
 /// Run a single query using the supplied client for both ACS and TIGER requests.
 pub async fn run_with_client(
-    client: &ClientWithMiddleware,
+    client: &RetryClient,
     query: &AcsApiQueryParams,
 ) -> Result<AcsTigerResponse, String> {
     run_batch_with_client(client, std::slice::from_ref(query)).await
 }
 
 pub async fn run_batch(queries: &[AcsApiQueryParams]) -> Result<AcsTigerResponse, String> {
-    let client = build_retry_client();
+    let client = RetryClient::default();
     run_batch_with_client(&client, queries).await
 }
 
 /// Run a batch using the supplied client for all ACS and TIGER requests.
 pub async fn run_batch_with_client(
-    client: &ClientWithMiddleware,
+    client: &RetryClient,
     queries: &[AcsApiQueryParams],
 ) -> Result<AcsTigerResponse, String> {
     // todo: run tiger downloads for all requested years
@@ -125,14 +125,14 @@ pub async fn run_batch_with_client(
 /// portion inside the polygon. TIGER spatial calculations are planar; see
 /// [`spatial_resolver::resolve_polygon`] for their CRS and geometry requirements.
 pub async fn run_region(params: &AcsRegionQueryParams) -> Result<AcsTigerResponse, String> {
-    let client = build_retry_client();
+    let client = RetryClient::default();
     run_region_with_client(&client, params).await
 }
 
 /// Query a region using the supplied client for ACS and TIGER, including
-/// polygon resolution. Configure it with [`bamcensus_core::ops::http::build_client`].
+/// polygon resolution. Configure it with [`RetryClient::builder`].
 pub async fn run_region_with_client(
-    client: &ClientWithMiddleware,
+    client: &RetryClient,
     params: &AcsRegionQueryParams,
 ) -> Result<AcsTigerResponse, String> {
     match &params.region {

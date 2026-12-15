@@ -74,16 +74,15 @@ The lower-level ACS, LODES, and TIGER APIs also accept this client directly.
 
 ```rust,no_run
 use bamcensus::app::acs_tiger::{self, AcsRegionQueryParams};
-use bamcensus_core::ops::http::{build_client, ExponentialBackoff, RetryConfig};
+use bamcensus_core::model::http::RetryClient;
 use std::time::Duration;
 
 async fn example(params: &AcsRegionQueryParams) -> Result<(), String> {
-    // Alternatively: RetryConfig::Disabled or RetryConfig::Default.
-    let client = build_client(RetryConfig::Custom {
-        builder: ExponentialBackoff::builder()
-            .retry_bounds(Duration::from_millis(500), Duration::from_secs(30)),
-        max_retries: 5,
-    });
+    // Alternatively: RetryClient::default() or RetryClient::new(RetryConfig::Disabled).
+    let client = RetryClient::builder()
+        .with_retry_bounds(Duration::from_millis(500), Duration::from_secs(30))
+        .with_max_retries(5)
+        .build();
     let response = acs_tiger::run_region_with_client(&client, params).await?;
     Ok(())
 }

@@ -9,7 +9,7 @@ use bamcensus_acs::model::constants::{DEFAULT_ACS_POPULATION_VARIABLE, DEFAULT_A
 use bamcensus_acs::model::AcsType;
 use bamcensus_core::model::identifier::GeoidType;
 use bamcensus_core::model::spatial::RegionFilter;
-use bamcensus_core::ops::http::ClientWithMiddleware;
+use bamcensus_core::ops::http::RetryClient;
 use bamcensus_lehd::model::{
     FallbackPolicy, LodesDataset, LodesEdition, LodesJobType, WacSegment, WorkplaceSegment,
     LATEST_YEAR,
@@ -120,7 +120,7 @@ impl AcsTigerConfig {
     /// Runs the ACS + TIGER workflow for the given [`RegionFilter`] using the supplied HTTP client.
     pub async fn run_region_with_client(
         &self,
-        client: &ClientWithMiddleware,
+        client: &RetryClient,
         region: RegionFilter,
     ) -> Result<AcsTigerResponse, String> {
         let params = self.to_region_query_params(region);
@@ -219,7 +219,7 @@ impl LodesWacTigerConfig {
     /// Runs the LODES WAC + TIGER workflow for an explicit [`RegionFilter`] using the supplied HTTP client.
     pub async fn run_region_with_client(
         &self,
-        client: &ClientWithMiddleware,
+        client: &RetryClient,
         region: &RegionFilter,
     ) -> Result<LodesTigerResponse, String> {
         let dataset = self.to_dataset();
