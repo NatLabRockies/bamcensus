@@ -2,17 +2,19 @@ use crate::model::TigerResource;
 use crate::model::TigerResourceBuilder;
 use bamcensus_core::model::identifier::Geoid;
 use bamcensus_core::model::identifier::GeoidType;
+use bamcensus_core::ops::http::{retry_transient, TransientError};
 use futures::{stream, StreamExt};
 use geo_types::Geometry;
 use itertools::Itertools;
 use kdam::BarExt;
 use log;
+use reqwest::StatusCode;
 use reqwest_middleware::ClientWithMiddleware;
 use shapefile::dbase::Record;
 use shapefile::{dbase, Shape, ShapeReader};
 use std::collections::HashSet;
 use std::fs::{self, File};
-use std::io::{Cursor, Read};
+use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tokio::io::AsyncWriteExt;
@@ -253,29 +255,57 @@ async fn download(
     uri: &str,
     write_file: File,
 ) -> Result<(), String> {
-    let mut async_file = tokio::fs::File::from(write_file);
+    let write_file = &write_file;
+    retry_transient(|| async move {
+        write_file
+            .set_len(0)
+            .map_err(|e| TransientError::Permanent(format!("failed to truncate temp zip file: {e}")))?;
+        (&*write_file)
+            .seek(SeekFrom::Start(0))
+            .map_err(|e| TransientError::Permanent(format!("failed to rewind temp zip file: {e}")))?;
+        let attempt_file = write_file.try_clone().map_err(|e| {
+            TransientError::Permanent(format!("failed to clone temp zip file handle: {e}"))
+        })?;
+        let mut async_file = tokio::fs::File::from(attempt_file);
 
-    let mut response = client
-        .get(uri)
-        .send()
-        .await
-        .map_err(|e| format!("failure retrieving TIGER zip archive: {e}"))?
-        .error_for_status()
-        .map_err(|e| format!("failure retrieving TIGER zip archive: {e}"))?
-        .bytes_stream();
-
-    while let Some(buf) = response.next().await {
-        let item = buf.map_err(|e| format!("failed to buffer response: {e}"))?;
-        tokio::io::copy(&mut item.as_ref(), &mut async_file)
+        let response = client
+            .get(uri)
+            .send()
             .await
-            .map_err(|e| format!("failed to write response buffer: {e}"))?;
-    }
+            .map_err(|e| TransientError::Transient(format!("failure retrieving TIGER zip archive: {e}")))?;
+        let status = response.status();
+        if status == StatusCode::TOO_MANY_REQUESTS
+            || status == StatusCode::REQUEST_TIMEOUT
+            || status.is_server_error()
+        {
+            return Err(TransientError::Transient(format!(
+                "failure retrieving TIGER zip archive: HTTP {} for {uri}",
+                status.as_u16()
+            )));
+        }
+        let response = response
+            .error_for_status()
+            .map_err(|e| TransientError::Permanent(format!("failure retrieving TIGER zip archive: {e}")))?;
+        let mut stream = response.bytes_stream();
 
-    async_file
-        .flush()
-        .await
-        .map_err(|e| format!("error closing async write connection to temp zip file: {e}"))?;
-    Ok(())
+        while let Some(buf) = stream.next().await {
+            let item = buf
+                .map_err(|e| TransientError::Transient(format!("failed to buffer response: {e}")))?;
+            tokio::io::copy(&mut item.as_ref(), &mut async_file)
+                .await
+                .map_err(|e| {
+                    TransientError::Permanent(format!("failed to write response buffer: {e}"))
+                })?;
+        }
+
+        async_file.flush().await.map_err(|e| {
+            TransientError::Permanent(format!(
+                "error closing async write connection to temp zip file: {e}"
+            ))
+        })?;
+        Ok(())
+    })
+    .await
 }
 
 fn get_zip_filename(archive: &ZipArchive<File>, suffix: &str) -> Result<String, String> {
@@ -406,5 +436,45 @@ mod tests {
         server.await.unwrap();
         assert_eq!(fs::read(&cache).unwrap(), bytes);
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[tokio::test]
+    async fn retries_mid_stream_truncation_and_caches_complete_archive() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("archive.zip");
+        let bytes = archive_bytes();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let uri = format!("http://{}/archive.zip", listener.local_addr().unwrap());
+
+        let expected = bytes.clone();
+        let server = tokio::spawn(async move {
+            for attempt in 0..2 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut reader = BufReader::new(&mut socket);
+                let mut line = String::new();
+                loop {
+                    line.clear();
+                    assert!(reader.read_line(&mut line).await.unwrap() > 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                }
+                let headers = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    expected.len()
+                );
+                socket.write_all(headers.as_bytes()).await.unwrap();
+                if attempt == 0 {
+                    socket.write_all(&expected[..10]).await.unwrap();
+                } else {
+                    socket.write_all(&expected).await.unwrap();
+                }
+            }
+        });
+
+        let client = bamcensus_core::ops::http::build_retry_client();
+        get_or_download_cached(&client, &uri, &cache).await.unwrap();
+        server.await.unwrap();
+        assert_eq!(fs::read(&cache).unwrap(), bytes);
     }
 }

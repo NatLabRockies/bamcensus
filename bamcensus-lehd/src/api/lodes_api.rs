@@ -3,6 +3,7 @@ use crate::ops::lodes_agg;
 use bamcensus_core::{
     model::identifier::{Geoid, GeoidType},
     ops::agg::NumericAggregation,
+    ops::http::{retry_transient, TransientError},
 };
 use csv::ReaderBuilder;
 use flate2::read::GzDecoder;
@@ -35,27 +36,43 @@ async fn try_fetch_lodes_data(
     url: &str,
     wac_segments: &[WacSegment],
 ) -> Result<Option<Vec<(Geoid, Vec<WacValue>)>>, String> {
-    let res = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|e| format!("failure sending LODES HTTP request: {e}"))?;
+    let Some(gzip_bytes) = retry_transient(|| async move {
+        let res = client
+            .get(url)
+            .send()
+            .await
+            .map_err(|e| TransientError::Transient(format!("failure sending LODES HTTP request: {e}")))?;
 
-    // Handle 404 as a recoverable error (state/year not available)
-    if res.status() == 404 {
+        let status = res.status();
+        // Handle 404 as a recoverable error (state/year not available)
+        if status == 404 {
+            return Ok(None);
+        }
+        if status == 429 || status == 408 || status.is_server_error() {
+            return Err(TransientError::Transient(format!(
+                "LODES HTTP error {}: {}",
+                status.as_u16(),
+                url
+            )));
+        }
+        if !status.is_success() {
+            return Err(TransientError::Permanent(format!(
+                "LODES HTTP error {}: {}",
+                status.as_u16(),
+                url
+            )));
+        }
+
+        let bytes = res
+            .bytes()
+            .await
+            .map_err(|e| TransientError::Transient(format!("failure reading response body: {e}")))?;
+        Ok(Some(bytes))
+    })
+    .await?
+    else {
         return Ok(None);
-    }
-
-    // Fail on other HTTP errors
-    let status = res.status();
-    if !status.is_success() {
-        return Err(format!("LODES HTTP error {}: {}", status.as_u16(), url));
-    }
-
-    let gzip_bytes = res
-        .bytes()
-        .await
-        .map_err(|e| format!("failure reading response body: {e}"))?;
+    };
 
     let mut reader = ReaderBuilder::new().from_reader(GzDecoder::new(&gzip_bytes[..]));
     let mut result = vec![];
