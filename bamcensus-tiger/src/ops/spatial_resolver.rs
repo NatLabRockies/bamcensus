@@ -40,12 +40,7 @@ pub async fn resolve_polygon(
 ) -> Result<ResolvedRegion, String> {
     let max_concurrency = max_concurrency.unwrap_or(DEFAULT_MAX_CONCURRENCY);
     predicate.validate()?;
-    let geometry = RegionFilter::normalize_geometry(query_geom.clone())?;
-    let polygons = match geometry {
-        Geometry::Polygon(polygon) => vec![polygon],
-        Geometry::MultiPolygon(multi) => multi.0,
-        _ => unreachable!(),
-    };
+    let polygons = RegionFilter::normalize_polygonal_geometry(query_geom.clone())?.0;
     for polygon in &polygons {
         if polygon.unsigned_area() <= 0.0 {
             return Err("query polygon must have positive area".to_string());
