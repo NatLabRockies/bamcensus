@@ -2,11 +2,11 @@ pub use crate::model::http::{RetryBuilder, RetryClient, RetryConfig, DEFAULT_MAX
 use reqwest::Client;
 use reqwest_middleware::ClientBuilder;
 pub use reqwest_middleware::ClientWithMiddleware;
-use reqwest_retry::{RetryDecision, RetryPolicy, RetryTransientMiddleware};
 pub use reqwest_retry::{
     policies::{ExponentialBackoff, ExponentialBackoffBuilder},
     Jitter,
 };
+use reqwest_retry::{RetryDecision, RetryPolicy, RetryTransientMiddleware};
 use std::future::Future;
 use std::time::SystemTime;
 

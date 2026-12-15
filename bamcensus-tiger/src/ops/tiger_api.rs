@@ -96,10 +96,7 @@ pub(crate) async fn read_resource<T>(
     Ok(result)
 }
 
-async fn get_or_download_tiger_zip(
-    client: &RetryClient,
-    uri: &str,
-) -> Result<File, String> {
+async fn get_or_download_tiger_zip(client: &RetryClient, uri: &str) -> Result<File, String> {
     if let Some(cache_path) = tiger_cache_path(uri) {
         return get_or_download_cached(client, uri, &cache_path).await;
     }
@@ -249,63 +246,58 @@ pub(crate) fn get_geoid_from_record(
     Ok(geoid)
 }
 
-async fn download(
-    client: &RetryClient,
-    uri: &str,
-    write_file: File,
-) -> Result<(), String> {
+async fn download(client: &RetryClient, uri: &str, write_file: File) -> Result<(), String> {
     let write_file = &write_file;
     client
         .retry_transient(|| async move {
-        write_file
-            .set_len(0)
-            .map_err(|e| TransientError::Permanent(format!("failed to truncate temp zip file: {e}")))?;
-        (&*write_file)
-            .seek(SeekFrom::Start(0))
-            .map_err(|e| TransientError::Permanent(format!("failed to rewind temp zip file: {e}")))?;
-        let attempt_file = write_file.try_clone().map_err(|e| {
-            TransientError::Permanent(format!("failed to clone temp zip file handle: {e}"))
-        })?;
-        let mut async_file = tokio::fs::File::from(attempt_file);
+            write_file.set_len(0).map_err(|e| {
+                TransientError::Permanent(format!("failed to truncate temp zip file: {e}"))
+            })?;
+            (&*write_file).seek(SeekFrom::Start(0)).map_err(|e| {
+                TransientError::Permanent(format!("failed to rewind temp zip file: {e}"))
+            })?;
+            let attempt_file = write_file.try_clone().map_err(|e| {
+                TransientError::Permanent(format!("failed to clone temp zip file handle: {e}"))
+            })?;
+            let mut async_file = tokio::fs::File::from(attempt_file);
 
-        let response = client
-            .get(uri)
-            .send()
-            .await
-            .map_err(|e| TransientError::Transient(format!("failure retrieving TIGER zip archive: {e}")))?;
-        let status = response.status();
-        if status == StatusCode::TOO_MANY_REQUESTS
-            || status == StatusCode::REQUEST_TIMEOUT
-            || status.is_server_error()
-        {
-            return Err(TransientError::Transient(format!(
-                "failure retrieving TIGER zip archive: HTTP {} for {uri}",
-                status.as_u16()
-            )));
-        }
-        let response = response
-            .error_for_status()
-            .map_err(|e| TransientError::Permanent(format!("failure retrieving TIGER zip archive: {e}")))?;
-        let mut stream = response.bytes_stream();
+            let response = client.get(uri).send().await.map_err(|e| {
+                TransientError::Transient(format!("failure retrieving TIGER zip archive: {e}"))
+            })?;
+            let status = response.status();
+            if status == StatusCode::TOO_MANY_REQUESTS
+                || status == StatusCode::REQUEST_TIMEOUT
+                || status.is_server_error()
+            {
+                return Err(TransientError::Transient(format!(
+                    "failure retrieving TIGER zip archive: HTTP {} for {uri}",
+                    status.as_u16()
+                )));
+            }
+            let response = response.error_for_status().map_err(|e| {
+                TransientError::Permanent(format!("failure retrieving TIGER zip archive: {e}"))
+            })?;
+            let mut stream = response.bytes_stream();
 
-        while let Some(buf) = stream.next().await {
-            let item = buf
-                .map_err(|e| TransientError::Transient(format!("failed to buffer response: {e}")))?;
-            tokio::io::copy(&mut item.as_ref(), &mut async_file)
-                .await
-                .map_err(|e| {
-                    TransientError::Permanent(format!("failed to write response buffer: {e}"))
+            while let Some(buf) = stream.next().await {
+                let item = buf.map_err(|e| {
+                    TransientError::Transient(format!("failed to buffer response: {e}"))
                 })?;
-        }
+                tokio::io::copy(&mut item.as_ref(), &mut async_file)
+                    .await
+                    .map_err(|e| {
+                        TransientError::Permanent(format!("failed to write response buffer: {e}"))
+                    })?;
+            }
 
-        async_file.flush().await.map_err(|e| {
-            TransientError::Permanent(format!(
-                "error closing async write connection to temp zip file: {e}"
-            ))
-        })?;
-        Ok(())
-    })
-    .await
+            async_file.flush().await.map_err(|e| {
+                TransientError::Permanent(format!(
+                    "error closing async write connection to temp zip file: {e}"
+                ))
+            })?;
+            Ok(())
+        })
+        .await
 }
 
 fn get_zip_filename(archive: &ZipArchive<File>, suffix: &str) -> Result<String, String> {

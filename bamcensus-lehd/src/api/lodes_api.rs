@@ -37,39 +37,36 @@ async fn try_fetch_lodes_data(
 ) -> Result<Option<Vec<(Geoid, Vec<WacValue>)>>, String> {
     let Some(gzip_bytes) = client
         .retry_transient(|| async move {
-        let res = client
-            .get(url)
-            .send()
-            .await
-            .map_err(|e| TransientError::Transient(format!("failure sending LODES HTTP request: {e}")))?;
+            let res = client.get(url).send().await.map_err(|e| {
+                TransientError::Transient(format!("failure sending LODES HTTP request: {e}"))
+            })?;
 
-        let status = res.status();
-        // Handle 404 as a recoverable error (state/year not available)
-        if status == 404 {
-            return Ok(None);
-        }
-        if status == 429 || status == 408 || status.is_server_error() {
-            return Err(TransientError::Transient(format!(
-                "LODES HTTP error {}: {}",
-                status.as_u16(),
-                url
-            )));
-        }
-        if !status.is_success() {
-            return Err(TransientError::Permanent(format!(
-                "LODES HTTP error {}: {}",
-                status.as_u16(),
-                url
-            )));
-        }
+            let status = res.status();
+            // Handle 404 as a recoverable error (state/year not available)
+            if status == 404 {
+                return Ok(None);
+            }
+            if status == 429 || status == 408 || status.is_server_error() {
+                return Err(TransientError::Transient(format!(
+                    "LODES HTTP error {}: {}",
+                    status.as_u16(),
+                    url
+                )));
+            }
+            if !status.is_success() {
+                return Err(TransientError::Permanent(format!(
+                    "LODES HTTP error {}: {}",
+                    status.as_u16(),
+                    url
+                )));
+            }
 
-        let bytes = res
-            .bytes()
-            .await
-            .map_err(|e| TransientError::Transient(format!("failure reading response body: {e}")))?;
-        Ok(Some(bytes))
-    })
-    .await?
+            let bytes = res.bytes().await.map_err(|e| {
+                TransientError::Transient(format!("failure reading response body: {e}"))
+            })?;
+            Ok(Some(bytes))
+        })
+        .await?
     else {
         return Ok(None);
     };
