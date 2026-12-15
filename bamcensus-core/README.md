@@ -43,6 +43,8 @@ let client = RetryClient::builder()
     .build();
 ```
 
-Retries use `reqwest-retry`'s transient HTTP/network error classification.
-Middleware retries request execution, not response-body reads, JSON parsing,
-or archive extraction after a response has been returned.
+`RetryClient::retry_transient` retries request execution, transient HTTP statuses
+(`408`, `429`, `5xx`), and response-body reads/streaming under one backoff
+budget (it does not retry post-download archive extraction or CSV parsing).
+The lower-level `build_client` / `build_client_from` helpers use
+`reqwest-retry` middleware for request execution only.

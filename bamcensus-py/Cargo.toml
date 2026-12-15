@@ -1,6 +1,6 @@
 [package]
 name = "bamcensus-py"
-version = "0.3.0"
+version.workspace = true
 edition = "2021"
 license = "BSD-3-Clause"
 readme = "README.md"
@@ -13,11 +13,11 @@ name = "bamcensus_py"
 crate-type = ["cdylib"]
 
 [dependencies]
-bamcensus = { path = "../bamcensus", version = "0.3.0" }
-bamcensus-acs = { path = "../bamcensus-acs", version = "0.3.0" }
-bamcensus-core = { path = "../bamcensus-core", version = "0.3.0" }
-bamcensus-lehd = { path = "../bamcensus-lehd", version = "0.3.0" }
-bamcensus-tiger = { path = "../bamcensus-tiger", version = "0.3.0" }
+bamcensus = { workspace = true }
+bamcensus-acs = { workspace = true }
+bamcensus-core = { workspace = true }
+bamcensus-lehd = { workspace = true }
+bamcensus-tiger = { workspace = true }
 itertools = { workspace = true }
 pyo3 = { workspace = true }
 serde = { workspace = true }
