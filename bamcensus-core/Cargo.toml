@@ -1,6 +1,6 @@
 [package]
 name = "bamcensus-core"
-version = "0.3.0"
+version.workspace = true
 edition = "2021"
 license = "BSD-3-Clause"
 readme = "README.md"
