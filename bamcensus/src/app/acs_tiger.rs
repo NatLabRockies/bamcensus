@@ -130,7 +130,7 @@ pub async fn run_region(params: &AcsRegionQueryParams) -> Result<AcsTigerRespons
 }
 
 /// Query a region using the supplied client for ACS and TIGER, including
-/// polygon resolution. Configure it with [`bamcensus_core::ops::http::build_client`].
+/// polygon resolution. Configure it with [`RetryClient::builder`].
 pub async fn run_region_with_client(
     client: &RetryClient,
     params: &AcsRegionQueryParams,

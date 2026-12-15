@@ -67,6 +67,15 @@ impl RetryBuilder {
         self
     }
 
+    /// Set the maximum number of retry attempts when provided, preserving the
+    /// current value when `None`.
+    pub fn with_optional_max_retries(mut self, max_retries: Option<u32>) -> Self {
+        if let Some(max_retries) = max_retries {
+            self.max_retries = max_retries;
+        }
+        self
+    }
+
     /// Build a [`RetryConfig::Custom`] from this builder's backoff and retry count.
     pub fn build_config(self) -> RetryConfig {
         RetryConfig::Custom {

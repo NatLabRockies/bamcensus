@@ -500,7 +500,7 @@ mod tests {
             socket.write_all(headers.as_bytes()).await.unwrap();
             socket.write_all(&partial).await.unwrap();
         });
-        let no_retry_client = RetryClient::with_max_retries(0);
+        let no_retry_client = RetryClient::builder().with_max_retries(0).build();
         assert!(
             get_or_download_cached(&no_retry_client, &no_retry_uri, &no_retry_cache)
                 .await

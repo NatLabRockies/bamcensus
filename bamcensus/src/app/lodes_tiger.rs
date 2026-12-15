@@ -187,7 +187,7 @@ pub async fn run_region(
 }
 
 /// Query a region using the supplied client for LODES and TIGER, including
-/// polygon resolution. Configure it with [`RetryClient::new`].
+/// polygon resolution. Configure it with [`RetryClient::builder`].
 pub async fn run_region_with_client(
     client: &RetryClient,
     region: &RegionFilter,

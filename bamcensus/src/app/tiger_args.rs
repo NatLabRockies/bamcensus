@@ -58,7 +58,9 @@ impl TigerAppCli {
         let predicate = region_args.parse_predicate().unwrap();
         let geometry = parse_geometry_input(&self.polygon).unwrap();
         let builder = TigerResourceBuilder::new(self.year).unwrap();
-        let client = RetryClient::from_optional_max_retries(self.max_retries);
+        let client = RetryClient::builder()
+            .with_optional_max_retries(self.max_retries)
+            .build();
         let resolved = spatial_resolver::resolve_polygon(
             &client,
             &builder,
