@@ -32,9 +32,9 @@ pub struct TigerAppCli {
     /// optional CSV file path to write results; prints to stdout if omitted
     #[arg(long)]
     pub output_file: Option<String>,
-    /// maximum number of concurrent TIGER/Line downloads
-    #[arg(long, default_value = "8")]
-    pub max_concurrency: std::num::NonZeroUsize,
+    /// maximum number of concurrent TIGER/Line downloads (defaults to 8)
+    #[arg(long)]
+    pub max_concurrency: Option<std::num::NonZeroUsize>,
 }
 
 #[derive(Serialize)]
@@ -62,7 +62,7 @@ impl TigerAppCli {
             &geometry,
             self.output_resolution,
             predicate,
-            Some(self.max_concurrency.get()),
+            self.max_concurrency,
         )
         .await
         .unwrap();
@@ -111,7 +111,7 @@ mod tests {
             "2020",
         ])
         .unwrap();
-        assert_eq!(default_cli.max_concurrency.get(), 8);
+        assert_eq!(default_cli.max_concurrency, None);
 
         let serial_cli = TigerAppCli::try_parse_from([
             "tiger-app",
@@ -125,7 +125,7 @@ mod tests {
             "1",
         ])
         .unwrap();
-        assert_eq!(serial_cli.max_concurrency.get(), 1);
+        assert_eq!(serial_cli.max_concurrency, std::num::NonZeroUsize::new(1));
 
         assert!(TigerAppCli::try_parse_from([
             "tiger-app",

@@ -9,9 +9,10 @@ use reqwest_middleware::ClientWithMiddleware;
 use shapefile::Shape;
 use std::borrow::Cow;
 use std::collections::HashSet;
+use std::num::NonZeroUsize;
 
 /// Default maximum number of concurrent TIGER/Line archive downloads.
-pub const DEFAULT_MAX_CONCURRENCY: usize = 8;
+pub const DEFAULT_MAX_CONCURRENCY: NonZeroUsize = NonZeroUsize::new(8).unwrap();
 
 /// Geometries selected at the requested level and conservative parent GEOIDs
 /// suitable for broader data queries.
@@ -35,12 +36,9 @@ pub async fn resolve_polygon(
     query_geom: &Geometry<f64>,
     target_type: GeoidType,
     predicate: SpatialPredicate,
-    max_concurrency: Option<usize>,
+    max_concurrency: Option<NonZeroUsize>,
 ) -> Result<ResolvedRegion, String> {
     let max_concurrency = max_concurrency.unwrap_or(DEFAULT_MAX_CONCURRENCY);
-    if max_concurrency == 0 {
-        return Err("max_concurrency must be at least 1".to_string());
-    }
     let region = RegionFilter::new_geometry(query_geom.clone(), predicate)?;
     let RegionFilter::Geometry { geometry, .. } = region else {
         unreachable!()
@@ -158,7 +156,7 @@ pub async fn resolve_geoids(
     query_geom: &Geometry<f64>,
     target_type: GeoidType,
     predicate: SpatialPredicate,
-    max_concurrency: Option<usize>,
+    max_concurrency: Option<NonZeroUsize>,
 ) -> Result<Vec<Geoid>, String> {
     Ok(resolve_polygon(
         client,
@@ -228,7 +226,7 @@ async fn load_resources(
     query: &MultiPolygon<f64>,
     bounds: Rect<f64>,
     predicate: Option<SpatialPredicate>,
-    max_concurrency: usize,
+    max_concurrency: NonZeroUsize,
 ) -> Result<Vec<(Geoid, Geometry<f64>)>, String> {
     let rows = stream::iter(resources.into_iter().map(|resource| async move {
         read_resource(client, &resource, |shape, record| {
@@ -250,7 +248,7 @@ async fn load_resources(
         .await
         .map_err(|e| format!("{}: {e}", resource.uri))
     }))
-    .buffer_unordered(max_concurrency)
+    .buffer_unordered(max_concurrency.get())
     .try_collect::<Vec<_>>()
     .await?;
     let mut rows: Vec<_> = rows.into_iter().flatten().collect();

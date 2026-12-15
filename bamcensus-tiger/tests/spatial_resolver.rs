@@ -242,24 +242,13 @@ fn resolves_cached_archives_offline_for_both_vintages() {
                 vec!["06001000100"]
             );
 
-            let zero_err = resolve_polygon(
-                &client,
-                &TigerResourceBuilder::new(2020).unwrap(),
-                &query_in_hole,
-                GeoidType::CensusTract,
-                SpatialPredicate::CentroidWithin,
-                Some(0),
-            )
-            .await;
-            assert!(zero_err.is_err());
-
             let serial = resolve_polygon(
                 &client,
                 &TigerResourceBuilder::new(2020).unwrap(),
                 &query_in_hole,
                 GeoidType::CensusTract,
                 SpatialPredicate::CentroidWithin,
-                Some(1),
+                std::num::NonZeroUsize::new(1),
             )
             .await
             .unwrap();
