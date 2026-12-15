@@ -203,26 +203,26 @@ impl Geoid {
         }
     }
 
-    pub fn to_state(&self) -> Geoid {
+    /// Returns the state FIPS code for this GEOID.
+    pub fn state_fips(&self) -> fips::State {
         match self {
-            Geoid::State(_) => self.clone(),
-            Geoid::County(st, _) => Geoid::State(*st),
-            Geoid::CountySubdivision(st, _, _) => Geoid::State(*st),
-            Geoid::Place(st, _) => Geoid::State(*st),
-            Geoid::CensusTract(st, _, _) => Geoid::State(*st),
-            Geoid::BlockGroup(st, _, _, _) => Geoid::State(*st),
-            Geoid::Block(st, _, _, _) => Geoid::State(*st),
+            Geoid::State(st)
+            | Geoid::County(st, _)
+            | Geoid::CountySubdivision(st, _, _)
+            | Geoid::Place(st, _)
+            | Geoid::CensusTract(st, _, _)
+            | Geoid::BlockGroup(st, _, _, _)
+            | Geoid::Block(st, _, _, _) => *st,
         }
     }
 
+    pub fn to_state(&self) -> Geoid {
+        Geoid::State(self.state_fips())
+    }
+
     pub fn to_state_abbreviation(&self) -> Result<String, String> {
-        let state_fips = match self.to_state() {
-            Geoid::State(s) => Ok(s),
-            _ => Err(String::from("internal error")),
-        }?;
-        let state_code = StateCode::try_from(state_fips)?;
-        let state_str = state_code.to_state_abbreviation();
-        Ok(state_str)
+        let state_code = StateCode::try_from(self.state_fips())?;
+        Ok(state_code.to_state_abbreviation())
     }
 
     pub fn to_county(&self) -> Result<Geoid, String> {

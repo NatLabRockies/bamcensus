@@ -181,9 +181,7 @@ fn resources_for(
 ) -> Result<Vec<TigerResource>, String> {
     let mut resources = HashSet::new();
     for parent in parents {
-        let Geoid::State(state) = parent.to_state() else {
-            unreachable!()
-        };
+        let state = parent.state_fips();
         let county = match parent {
             Geoid::County(_, county) => *county,
             _ => fips::County(0),
