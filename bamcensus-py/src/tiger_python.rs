@@ -59,19 +59,19 @@ pub fn resolve_geoids_python<'a>(
             .matched_geometries
             .into_iter()
             .map(|(geoid, geom)| {
-                let dict = PyDict::new_bound(py);
+                let dict = PyDict::new(py);
                 dict.set_item("geoid", geoid.geoid_string())?;
                 dict.set_item("geometry", geom.to_wkt().to_string())?;
                 Ok(dict)
             })
             .collect::<PyResult<Vec<_>>>()?;
-        Ok(PyList::new_bound(py, rows))
+        PyList::new(py, rows)
     } else {
         let geoids: Vec<String> = resolved
             .matched_geometries
             .into_iter()
             .map(|(geoid, _)| geoid.geoid_string())
             .collect();
-        Ok(PyList::new_bound(py, geoids))
+        PyList::new(py, geoids)
     }
 }
