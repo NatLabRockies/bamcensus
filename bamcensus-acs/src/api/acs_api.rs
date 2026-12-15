@@ -64,12 +64,10 @@ pub async fn run(
 
     let json = client
         .retry_transient(|| async {
-            let response = client
-                .inner()
-                .get(&url)
-                .send()
-                .await
-                .map_err(|e| TransientError::Transient(format!("failure calling {url}: {e}")))?;
+            let response =
+                client.inner().get(&url).send().await.map_err(|e| {
+                    TransientError::Transient(format!("failure calling {url}: {e}"))
+                })?;
             let status_code = response.status();
             if status_code == StatusCode::TOO_MANY_REQUESTS
                 || status_code == StatusCode::REQUEST_TIMEOUT

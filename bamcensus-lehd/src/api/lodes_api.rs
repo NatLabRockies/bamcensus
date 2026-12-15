@@ -491,7 +491,10 @@ mod tests {
         use std::time::Duration;
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}/ri_wac_S000_JT00_2021.csv.gz", listener.local_addr().unwrap());
+        let url = format!(
+            "http://{}/ri_wac_S000_JT00_2021.csv.gz",
+            listener.local_addr().unwrap()
+        );
         let attempts = Arc::new(AtomicUsize::new(0));
         let server_attempts = attempts.clone();
 
