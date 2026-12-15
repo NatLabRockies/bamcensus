@@ -3,13 +3,12 @@ use crate::ops::lodes_agg;
 use bamcensus_core::{
     model::identifier::{Geoid, GeoidType},
     ops::agg::NumericAggregation,
-    ops::http::{retry_transient, TransientError},
+    ops::http::{RetryClient, TransientError},
 };
 use csv::ReaderBuilder;
 use flate2::read::GzDecoder;
 use futures::{stream, StreamExt};
 use kdam::BarExt;
-use reqwest_middleware::ClientWithMiddleware;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -32,11 +31,12 @@ pub struct LodesWacResponse {
 /// - `Ok(None)` if the URL returns a 404 (not found, will trigger fallback)
 /// - `Err(String)` for other errors that should not trigger fallback
 async fn try_fetch_lodes_data(
-    client: &ClientWithMiddleware,
+    client: &RetryClient,
     url: &str,
     wac_segments: &[WacSegment],
 ) -> Result<Option<Vec<(Geoid, Vec<WacValue>)>>, String> {
-    let Some(gzip_bytes) = retry_transient(|| async move {
+    let Some(gzip_bytes) = client
+        .retry_transient(|| async move {
         let res = client
             .get(url)
             .send()
@@ -107,7 +107,7 @@ async fn try_fetch_lodes_data(
 /// - `Ok(None)` if all candidate queries are unavailable or return 404
 /// - `Err(String)` if a fatal error occurs
 async fn run_with_fallback(
-    client: &ClientWithMiddleware,
+    client: &RetryClient,
     query: &LodesQuery,
     fallback_policy: FallbackPolicy,
     wac_segments: &[WacSegment],
@@ -154,7 +154,7 @@ async fn run_with_fallback(
 /// requested WacSegment. the entire dataset is aggregated to the requested
 /// output GeoidType, which should be
 pub async fn run_wac(
-    client: &ClientWithMiddleware,
+    client: &RetryClient,
     queries: &[LodesQuery],
     wac_segments: &[WacSegment],
     agg: Option<(GeoidType, NumericAggregation)>,
@@ -179,7 +179,7 @@ pub async fn run_wac(
 /// * `agg` - Optional aggregation specification
 /// * `fallback_policy` - Policy for handling unavailable state/year combinations
 pub async fn run_wac_with_fallback(
-    client: &ClientWithMiddleware,
+    client: &RetryClient,
     queries: &[LodesQuery],
     wac_segments: &[WacSegment],
     agg: Option<(GeoidType, NumericAggregation)>,
@@ -196,7 +196,7 @@ pub async fn run_wac_with_fallback(
 /// Aggregation changes the rows but does not change their source-year metadata.
 /// Returns an error if queries select multiple source years for the same state.
 pub async fn run_wac_with_fallback_and_metadata(
-    client: &ClientWithMiddleware,
+    client: &RetryClient,
     queries: &[LodesQuery],
     wac_segments: &[WacSegment],
     agg: Option<(GeoidType, NumericAggregation)>,
@@ -206,7 +206,7 @@ pub async fn run_wac_with_fallback_and_metadata(
 }
 
 async fn run_wac_queries(
-    client: &ClientWithMiddleware,
+    client: &RetryClient,
     queries: &[LodesQuery],
     wac_segments: &[WacSegment],
     agg: Option<(GeoidType, NumericAggregation)>,
@@ -316,7 +316,7 @@ mod tests {
         gzip.finish().unwrap()
     }
 
-    async fn mock_client() -> (ClientWithMiddleware, tokio::task::JoinHandle<()>) {
+    async fn mock_client() -> (RetryClient, tokio::task::JoinHandle<()>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let client = ClientBuilder::new(reqwest_middleware::reqwest::Client::new())
@@ -326,7 +326,8 @@ mod tests {
                 *request.url_mut() = format!("{base}{}", request.url().path()).parse().unwrap();
                 RequestBuilder::from_parts(client, request)
             })
-            .build();
+            .build()
+            .into();
         let server = tokio::spawn(async move {
             loop {
                 let (mut socket, _) = listener.accept().await.unwrap();

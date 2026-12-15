@@ -1,6 +1,6 @@
 use bamcensus_core::model::identifier::{fips, Geoid, GeoidType, HasGeoidString};
 use bamcensus_core::model::spatial::SpatialPredicate;
-use bamcensus_core::ops::http::{build_retry_client, build_retry_client_from, DEFAULT_MAX_RETRIES};
+use bamcensus_core::ops::http::{RetryClient, DEFAULT_MAX_RETRIES};
 use bamcensus_tiger::model::TigerResourceBuilder;
 use bamcensus_tiger::ops::{
     geometry_io::parse_geometry_input, spatial_resolver::resolve_polygon, tiger_api,
@@ -114,7 +114,7 @@ fn build_fixtures(root: &Path) {
 fn resolves_cached_archives_offline_for_both_vintages() {
     const CHILD: &str = "BAMCENSUS_TEST_SPATIAL_CHILD";
     if std::env::var_os(CHILD).is_some() {
-        let client = build_retry_client_from(
+        let client = RetryClient::with_max_retries_from(
             reqwest::Client::builder()
                 .proxy(reqwest::Proxy::all("http://127.0.0.1:1").unwrap())
                 .build()
@@ -282,7 +282,7 @@ fn resolves_cached_archives_offline_for_both_vintages() {
 fn resolves_a_real_state_archive() {
     const CHILD: &str = "BAMCENSUS_TEST_SPATIAL_NETWORK_CHILD";
     if std::env::var_os(CHILD).is_some() {
-        let client = build_retry_client();
+        let client = RetryClient::default();
         let query = Geometry::Polygon(square(-104.99, 39.74, -104.98, 39.75));
         let builder = TigerResourceBuilder::new(2020).unwrap();
         let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -305,7 +305,7 @@ fn resolves_a_real_state_archive() {
                     .collect::<Vec<_>>(),
                 vec!["08"]
             );
-            let offline_client = build_retry_client_from(
+            let offline_client = RetryClient::with_max_retries_from(
                 reqwest::Client::builder()
                     .proxy(reqwest::Proxy::all("http://127.0.0.1:1").unwrap())
                     .build()

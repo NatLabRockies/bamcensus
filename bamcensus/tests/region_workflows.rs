@@ -2,7 +2,7 @@ use bamcensus::app::{acs_tiger, lodes_tiger};
 use bamcensus_acs::model::AcsType;
 use bamcensus_core::model::identifier::{Geoid, GeoidType, HasGeoidString};
 use bamcensus_core::model::spatial::{RegionFilter, SpatialPredicate};
-use bamcensus_core::ops::http::{build_client, ExponentialBackoff, RetryConfig};
+use bamcensus_core::ops::http::{ExponentialBackoff, RetryClient, RetryConfig};
 use bamcensus_lehd::model::{FallbackPolicy, LodesDataset, WacSegment};
 use geo::{polygon, Geometry, Polygon};
 use shapefile::dbase::{FieldValue, Record, TableWriterBuilder};
@@ -109,8 +109,8 @@ fn polygon_acs_joins_cached_geometries_and_filters_wildcard_results() {
                 output_resolution: Some(GeoidType::CensusTract),
                 acs_token: None,
             };
-            let disabled = build_client(RetryConfig::Disabled);
-            let custom = build_client(RetryConfig::Custom {
+            let disabled = RetryClient::new(RetryConfig::Disabled);
+            let custom = RetryClient::new(RetryConfig::Custom {
                 builder: ExponentialBackoff::builder()
                     .retry_bounds(Duration::from_millis(1), Duration::from_millis(10)),
                 max_retries: 1,

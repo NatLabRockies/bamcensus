@@ -2,14 +2,13 @@ use crate::model::TigerResource;
 use crate::model::TigerResourceBuilder;
 use bamcensus_core::model::identifier::Geoid;
 use bamcensus_core::model::identifier::GeoidType;
-use bamcensus_core::ops::http::{retry_transient, TransientError};
+use bamcensus_core::ops::http::{RetryClient, TransientError};
 use futures::{stream, StreamExt};
 use geo_types::Geometry;
 use itertools::Itertools;
 use kdam::BarExt;
 use log;
 use reqwest::StatusCode;
-use reqwest_middleware::ClientWithMiddleware;
 use shapefile::dbase::Record;
 use shapefile::{dbase, Shape, ShapeReader};
 use std::collections::HashSet;
@@ -30,7 +29,7 @@ const MAX_CONCURRENT_DOWNLOADS: usize = 8;
 /// tooling to stream these data sources, so here we chose to download
 /// the archives, unpack, and then load from the extracted file paths.
 pub async fn run(
-    client: &ClientWithMiddleware,
+    client: &RetryClient,
     builder: &TigerResourceBuilder,
     geoids: &[&Geoid],
 ) -> Result<Vec<Result<Vec<(Geoid, Geometry)>, String>>, String> {
@@ -74,7 +73,7 @@ pub async fn run(
 }
 
 pub(crate) async fn read_resource<T>(
-    client: &ClientWithMiddleware,
+    client: &RetryClient,
     resource: &TigerResource,
     select: impl Fn(Shape, Record) -> Result<Option<T>, String>,
 ) -> Result<Vec<T>, String> {
@@ -98,7 +97,7 @@ pub(crate) async fn read_resource<T>(
 }
 
 async fn get_or_download_tiger_zip(
-    client: &ClientWithMiddleware,
+    client: &RetryClient,
     uri: &str,
 ) -> Result<File, String> {
     if let Some(cache_path) = tiger_cache_path(uri) {
@@ -122,7 +121,7 @@ async fn get_or_download_tiger_zip(
 }
 
 async fn get_or_download_cached(
-    client: &ClientWithMiddleware,
+    client: &RetryClient,
     uri: &str,
     cache_path: &std::path::Path,
 ) -> Result<File, String> {
@@ -251,12 +250,13 @@ pub(crate) fn get_geoid_from_record(
 }
 
 async fn download(
-    client: &ClientWithMiddleware,
+    client: &RetryClient,
     uri: &str,
     write_file: File,
 ) -> Result<(), String> {
     let write_file = &write_file;
-    retry_transient(|| async move {
+    client
+        .retry_transient(|| async move {
         write_file
             .set_len(0)
             .map_err(|e| TransientError::Permanent(format!("failed to truncate temp zip file: {e}")))?;
@@ -405,7 +405,7 @@ mod tests {
     #[tokio::test]
     async fn failed_responses_do_not_poison_cache() {
         let dir = tempfile::tempdir().unwrap();
-        let client = bamcensus_core::ops::http::build_retry_client();
+        let client = RetryClient::default();
         for (status, body) in [
             ("404 Not Found", b"missing".to_vec()),
             ("200 OK", b"not a zip".to_vec()),
@@ -426,7 +426,7 @@ mod tests {
         let cache = dir.path().join("archive.zip");
         let bytes = archive_bytes();
         let (uri, server) = serve_responses("200 OK", bytes.clone(), 2).await;
-        let client = bamcensus_core::ops::http::build_retry_client();
+        let client = RetryClient::default();
         let (first, second) = tokio::join!(
             get_or_download_cached(&client, &uri, &cache),
             get_or_download_cached(&client, &uri, &cache)
@@ -472,9 +472,41 @@ mod tests {
             }
         });
 
-        let client = bamcensus_core::ops::http::build_retry_client();
+        let client = RetryClient::default();
         get_or_download_cached(&client, &uri, &cache).await.unwrap();
         server.await.unwrap();
         assert_eq!(fs::read(&cache).unwrap(), bytes);
+
+        let no_retry_dir = tempfile::tempdir().unwrap();
+        let no_retry_cache = no_retry_dir.path().join("archive.zip");
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let no_retry_uri = format!("http://{}/archive.zip", listener.local_addr().unwrap());
+        let partial = bytes[..10].to_vec();
+        let full_len = bytes.len();
+        let no_retry_server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut reader = BufReader::new(&mut socket);
+            let mut line = String::new();
+            loop {
+                line.clear();
+                assert!(reader.read_line(&mut line).await.unwrap() > 0);
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            let headers = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {full_len}\r\nConnection: close\r\n\r\n"
+            );
+            socket.write_all(headers.as_bytes()).await.unwrap();
+            socket.write_all(&partial).await.unwrap();
+        });
+        let no_retry_client = RetryClient::with_max_retries(0);
+        assert!(
+            get_or_download_cached(&no_retry_client, &no_retry_uri, &no_retry_cache)
+                .await
+                .is_err()
+        );
+        no_retry_server.await.unwrap();
+        assert!(!no_retry_cache.exists());
     }
 }

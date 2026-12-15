@@ -2,7 +2,7 @@ use crate::model::lodes_wac_tiger_row::LodesWacTigerRow;
 use bamcensus_core::model::identifier::Geoid;
 use bamcensus_core::model::identifier::GeoidType;
 use bamcensus_core::model::spatial::RegionFilter;
-use bamcensus_core::ops::http::{build_retry_client, ClientWithMiddleware};
+use bamcensus_core::ops::http::RetryClient;
 use bamcensus_lehd::api::lodes_api;
 use bamcensus_lehd::model::{FallbackPolicy, LodesDataset, LodesQuery, WacSegment, WacValue};
 use bamcensus_tiger::model::TigerResourceBuilder;
@@ -84,7 +84,7 @@ pub async fn run(
     dataset: &LodesDataset,
     fallback_policy: FallbackPolicy,
 ) -> Result<LodesTigerResponse, String> {
-    let client = build_retry_client();
+    let client = RetryClient::default();
     run_with_client(
         &client,
         geoids,
@@ -99,7 +99,7 @@ pub async fn run(
 /// Run a GEOID query using the supplied client for all LODES and TIGER requests.
 /// HTTP retries are independent of the unavailable-year fallback policy.
 pub async fn run_with_client(
-    client: &ClientWithMiddleware,
+    client: &RetryClient,
     geoids: &[Geoid],
     agg_geoid_type: &Option<GeoidType>,
     wac_segments: &[WacSegment],
@@ -174,7 +174,7 @@ pub async fn run_region(
     dataset: &LodesDataset,
     fallback_policy: FallbackPolicy,
 ) -> Result<LodesTigerResponse, String> {
-    let client = build_retry_client();
+    let client = RetryClient::default();
     run_region_with_client(
         &client,
         region,
@@ -187,9 +187,9 @@ pub async fn run_region(
 }
 
 /// Query a region using the supplied client for LODES and TIGER, including
-/// polygon resolution. Configure it with [`bamcensus_core::ops::http::build_client`].
+/// polygon resolution. Configure it with [`RetryClient::new`].
 pub async fn run_region_with_client(
-    client: &ClientWithMiddleware,
+    client: &RetryClient,
     region: &RegionFilter,
     agg_geoid_type: &Option<GeoidType>,
     wac_segments: &[WacSegment],
