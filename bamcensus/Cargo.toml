@@ -41,5 +41,5 @@ wkt = { workspace = true }
 [dev-dependencies]
 shapefile = { workspace = true }
 tempfile = { workspace = true }
-zip = { workspace = true }
 tokio-test = { workspace = true }
+zip = { workspace = true }
