@@ -13,7 +13,6 @@ schemars = ["dep:schemars"]
 
 [dependencies]
 clap = { workspace = true }
-derive_more = { workspace = true }
 geo-types = { workspace = true, features = ["serde"] }
 itertools = { workspace = true }
 reqwest = { workspace = true }
