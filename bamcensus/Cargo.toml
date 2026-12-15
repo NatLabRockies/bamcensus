@@ -36,10 +36,10 @@ schemars = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
-tokio-test = { workspace = true }
 wkt = { workspace = true }
 
 [dev-dependencies]
 shapefile = { workspace = true }
 tempfile = { workspace = true }
+tokio-test = { workspace = true }
 zip = { workspace = true }

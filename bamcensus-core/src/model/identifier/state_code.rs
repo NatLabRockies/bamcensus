@@ -123,10 +123,7 @@ impl TryFrom<Geoid> for StateCode {
     type Error = String;
 
     fn try_from(value: Geoid) -> Result<Self, Self::Error> {
-        match value.to_state() {
-            Geoid::State(s) => s.try_into(),
-            _ => Err(String::from("internal error")),
-        }
+        value.state_fips().try_into()
     }
 }
 

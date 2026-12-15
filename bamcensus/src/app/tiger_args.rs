@@ -32,6 +32,9 @@ pub struct TigerAppCli {
     /// optional CSV file path to write results; prints to stdout if omitted
     #[arg(long)]
     pub output_file: Option<String>,
+    /// maximum number of concurrent TIGER/Line downloads (defaults to 8)
+    #[arg(long)]
+    pub max_concurrency: Option<std::num::NonZeroUsize>,
 }
 
 #[derive(Serialize)]
@@ -59,6 +62,7 @@ impl TigerAppCli {
             &geometry,
             self.output_resolution,
             predicate,
+            self.max_concurrency,
         )
         .await
         .unwrap();
@@ -88,5 +92,52 @@ impl TigerAppCli {
                 writer.flush().unwrap();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_max_concurrency_flag() {
+        let default_cli = TigerAppCli::try_parse_from([
+            "tiger-app",
+            "--polygon",
+            "POLYGON((0 0, 1 0, 1 1, 0 1, 0 0))",
+            "-o",
+            "block",
+            "--year",
+            "2020",
+        ])
+        .unwrap();
+        assert_eq!(default_cli.max_concurrency, None);
+
+        let serial_cli = TigerAppCli::try_parse_from([
+            "tiger-app",
+            "--polygon",
+            "POLYGON((0 0, 1 0, 1 1, 0 1, 0 0))",
+            "-o",
+            "block",
+            "--year",
+            "2020",
+            "--max-concurrency",
+            "1",
+        ])
+        .unwrap();
+        assert_eq!(serial_cli.max_concurrency, std::num::NonZeroUsize::new(1));
+
+        assert!(TigerAppCli::try_parse_from([
+            "tiger-app",
+            "--polygon",
+            "POLYGON((0 0, 1 0, 1 1, 0 1, 0 0))",
+            "-o",
+            "block",
+            "--year",
+            "2020",
+            "--max-concurrency",
+            "0",
+        ])
+        .is_err());
     }
 }

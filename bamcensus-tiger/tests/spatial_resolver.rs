@@ -132,6 +132,7 @@ fn resolves_cached_archives_offline_for_both_vintages() {
                     &query,
                     GeoidType::CensusTract,
                     SpatialPredicate::Within,
+                    None,
                 )
                 .await
                 .unwrap();
@@ -152,6 +153,7 @@ fn resolves_cached_archives_offline_for_both_vintages() {
                     &query,
                     GeoidType::CensusTract,
                     SpatialPredicate::CentroidWithin,
+                    None,
                 )
                 .await
                 .unwrap();
@@ -162,6 +164,7 @@ fn resolves_cached_archives_offline_for_both_vintages() {
                     &query,
                     GeoidType::CensusTract,
                     SpatialPredicate::Intersects,
+                    None,
                 )
                 .await
                 .unwrap();
@@ -189,6 +192,7 @@ fn resolves_cached_archives_offline_for_both_vintages() {
                     &query,
                     target,
                     SpatialPredicate::Intersects,
+                    None,
                 )
                 .await
                 .unwrap();
@@ -208,6 +212,7 @@ fn resolves_cached_archives_offline_for_both_vintages() {
                 &no_match,
                 GeoidType::CensusTract,
                 SpatialPredicate::Intersects,
+                None,
             )
             .await
             .unwrap();
@@ -221,6 +226,7 @@ fn resolves_cached_archives_offline_for_both_vintages() {
                 &query_in_hole,
                 GeoidType::CensusTract,
                 SpatialPredicate::CentroidWithin,
+                None,
             )
             .await
             .unwrap();
@@ -235,6 +241,18 @@ fn resolves_cached_archives_offline_for_both_vintages() {
                     .collect::<Vec<_>>(),
                 vec!["06001000100"]
             );
+
+            let serial = resolve_polygon(
+                &client,
+                &TigerResourceBuilder::new(2020).unwrap(),
+                &query_in_hole,
+                GeoidType::CensusTract,
+                SpatialPredicate::CentroidWithin,
+                std::num::NonZeroUsize::new(1),
+            )
+            .await
+            .unwrap();
+            assert_eq!(serial.matched_geometries, result.matched_geometries);
         });
         return;
     }
@@ -275,6 +293,7 @@ fn resolves_a_real_state_archive() {
                 &query,
                 GeoidType::State,
                 SpatialPredicate::Intersects,
+                None,
             )
             .await
             .unwrap();
@@ -299,6 +318,7 @@ fn resolves_a_real_state_archive() {
                 &query,
                 GeoidType::State,
                 SpatialPredicate::Intersects,
+                None,
             )
             .await
             .unwrap();
@@ -310,6 +330,7 @@ fn resolves_a_real_state_archive() {
                 &query,
                 GeoidType::CensusTract,
                 SpatialPredicate::Intersects,
+                None,
             )
             .await
             .unwrap();
@@ -331,6 +352,7 @@ fn resolves_a_real_state_archive() {
                 &query,
                 GeoidType::CensusTract,
                 SpatialPredicate::Intersects,
+                None,
             )
             .await
             .unwrap();

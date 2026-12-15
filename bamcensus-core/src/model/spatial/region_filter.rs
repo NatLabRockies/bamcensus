@@ -51,22 +51,42 @@ impl RegionFilter {
         predicate: SpatialPredicate,
     ) -> Result<Self, String> {
         predicate.validate()?;
-        let geometry = match geometry {
-            Geometry::GeometryCollection(collection) => {
-                let mut polygons = Vec::new();
-                for geometry in collection.0 {
-                    collect_polygons(geometry, &mut polygons)?;
-                }
-                Geometry::MultiPolygon(MultiPolygon(polygons))
-            }
-            other => other,
-        };
-        let region = Self::Geometry {
+        let geometry = Self::normalize_geometry(geometry)?;
+        Ok(Self::Geometry {
             geometry,
             predicate,
+        })
+    }
+
+    /// Normalize polygonal geometry collections to a multipolygon and validate
+    /// longitude/latitude coordinates.
+    pub fn normalize_geometry(geometry: Geometry<f64>) -> Result<Geometry<f64>, String> {
+        let geometry = match geometry {
+            Geometry::GeometryCollection(collection) => Geometry::MultiPolygon(
+                Self::normalize_polygonal_geometry(Geometry::GeometryCollection(collection))?,
+            ),
+            other => {
+                validate_geometry(&other)?;
+                other
+            }
         };
-        region.validate()?;
-        Ok(region)
+        Ok(geometry)
+    }
+
+    /// Normalize a polygon, multipolygon, or collection thereof into a validated
+    /// non-empty [`MultiPolygon`].
+    pub fn normalize_polygonal_geometry(
+        geometry: Geometry<f64>,
+    ) -> Result<MultiPolygon<f64>, String> {
+        let mut polygons = Vec::new();
+        collect_polygons(geometry, &mut polygons)?;
+        if polygons.is_empty() {
+            return Err("query geometry must not be empty".to_string());
+        }
+        for polygon in &polygons {
+            validate_polygon(polygon)?;
+        }
+        Ok(MultiPolygon(polygons))
     }
 
     /// Validate the predicate and polygonal longitude/latitude coordinates.

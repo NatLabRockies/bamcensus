@@ -223,7 +223,8 @@ pub async fn run_region_with_client(
     }
     let builder = TigerResourceBuilder::new(dataset.tiger_year())?;
     let resolved =
-        spatial_resolver::resolve_polygon(client, &builder, geometry, target, *predicate).await?;
+        spatial_resolver::resolve_polygon(client, &builder, geometry, target, *predicate, None)
+            .await?;
     let (queries, tiger_errors) = spatial_lodes_queries(dataset, &resolved.matched_geometries);
     if queries.is_empty() {
         return finish_response(Vec::new(), Vec::new(), tiger_errors, BTreeMap::new());

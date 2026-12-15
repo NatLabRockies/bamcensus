@@ -50,6 +50,7 @@ pub fn resolve_geoids_python<'a>(
             &geometry,
             target_type,
             predicate,
+            None,
         ))
         .map_err(|e| PyException::new_err(format!("failure resolving polygon to GEOIDs: {e}")))?;
 
