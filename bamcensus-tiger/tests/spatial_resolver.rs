@@ -3,9 +3,7 @@ use bamcensus_core::model::spatial::SpatialPredicate;
 use bamcensus_core::ops::http::{build_retry_client, build_retry_client_from, DEFAULT_MAX_RETRIES};
 use bamcensus_tiger::model::TigerResourceBuilder;
 use bamcensus_tiger::ops::{
-    geometry_io::parse_geometry_input,
-    spatial_resolver::{resolve_polygon, resolve_polygon_with_concurrency},
-    tiger_api,
+    geometry_io::parse_geometry_input, spatial_resolver::resolve_polygon, tiger_api,
 };
 use geo_types::{polygon, Geometry, Polygon};
 use shapefile::dbase::{FieldValue, Record, TableWriterBuilder};
@@ -134,6 +132,7 @@ fn resolves_cached_archives_offline_for_both_vintages() {
                     &query,
                     GeoidType::CensusTract,
                     SpatialPredicate::Within,
+                    None,
                 )
                 .await
                 .unwrap();
@@ -154,6 +153,7 @@ fn resolves_cached_archives_offline_for_both_vintages() {
                     &query,
                     GeoidType::CensusTract,
                     SpatialPredicate::CentroidWithin,
+                    None,
                 )
                 .await
                 .unwrap();
@@ -164,6 +164,7 @@ fn resolves_cached_archives_offline_for_both_vintages() {
                     &query,
                     GeoidType::CensusTract,
                     SpatialPredicate::Intersects,
+                    None,
                 )
                 .await
                 .unwrap();
@@ -191,6 +192,7 @@ fn resolves_cached_archives_offline_for_both_vintages() {
                     &query,
                     target,
                     SpatialPredicate::Intersects,
+                    None,
                 )
                 .await
                 .unwrap();
@@ -210,6 +212,7 @@ fn resolves_cached_archives_offline_for_both_vintages() {
                 &no_match,
                 GeoidType::CensusTract,
                 SpatialPredicate::Intersects,
+                None,
             )
             .await
             .unwrap();
@@ -223,6 +226,7 @@ fn resolves_cached_archives_offline_for_both_vintages() {
                 &query_in_hole,
                 GeoidType::CensusTract,
                 SpatialPredicate::CentroidWithin,
+                None,
             )
             .await
             .unwrap();
@@ -238,24 +242,24 @@ fn resolves_cached_archives_offline_for_both_vintages() {
                 vec!["06001000100"]
             );
 
-            let zero_err = resolve_polygon_with_concurrency(
+            let zero_err = resolve_polygon(
                 &client,
                 &TigerResourceBuilder::new(2020).unwrap(),
                 &query_in_hole,
                 GeoidType::CensusTract,
                 SpatialPredicate::CentroidWithin,
-                0,
+                Some(0),
             )
             .await;
             assert!(zero_err.is_err());
 
-            let serial = resolve_polygon_with_concurrency(
+            let serial = resolve_polygon(
                 &client,
                 &TigerResourceBuilder::new(2020).unwrap(),
                 &query_in_hole,
                 GeoidType::CensusTract,
                 SpatialPredicate::CentroidWithin,
-                1,
+                Some(1),
             )
             .await
             .unwrap();
@@ -300,6 +304,7 @@ fn resolves_a_real_state_archive() {
                 &query,
                 GeoidType::State,
                 SpatialPredicate::Intersects,
+                None,
             )
             .await
             .unwrap();
@@ -324,6 +329,7 @@ fn resolves_a_real_state_archive() {
                 &query,
                 GeoidType::State,
                 SpatialPredicate::Intersects,
+                None,
             )
             .await
             .unwrap();
@@ -335,6 +341,7 @@ fn resolves_a_real_state_archive() {
                 &query,
                 GeoidType::CensusTract,
                 SpatialPredicate::Intersects,
+                None,
             )
             .await
             .unwrap();
@@ -356,6 +363,7 @@ fn resolves_a_real_state_archive() {
                 &query,
                 GeoidType::CensusTract,
                 SpatialPredicate::Intersects,
+                None,
             )
             .await
             .unwrap();

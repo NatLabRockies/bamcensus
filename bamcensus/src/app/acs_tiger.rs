@@ -158,9 +158,15 @@ pub async fn run_region_with_client(
                 return Err("ACS does not support block-level queries".to_string());
             }
             let builder = TigerResourceBuilder::new(params.year)?;
-            let resolved =
-                spatial_resolver::resolve_polygon(client, &builder, geometry, target, *predicate)
-                    .await?;
+            let resolved = spatial_resolver::resolve_polygon(
+                client,
+                &builder,
+                geometry,
+                target,
+                *predicate,
+                None,
+            )
+            .await?;
             if resolved.matched_geometries.is_empty() {
                 return finish_response(Vec::new(), Vec::new(), Vec::new());
             }

@@ -35,28 +35,9 @@ pub async fn resolve_polygon(
     query_geom: &Geometry<f64>,
     target_type: GeoidType,
     predicate: SpatialPredicate,
+    max_concurrency: Option<usize>,
 ) -> Result<ResolvedRegion, String> {
-    resolve_polygon_with_concurrency(
-        client,
-        builder,
-        query_geom,
-        target_type,
-        predicate,
-        DEFAULT_MAX_CONCURRENCY,
-    )
-    .await
-}
-
-/// Resolve a polygon to TIGER geometries and GEOIDs with a caller-specified
-/// maximum number of concurrent TIGER/Line archive downloads.
-pub async fn resolve_polygon_with_concurrency(
-    client: &ClientWithMiddleware,
-    builder: &TigerResourceBuilder,
-    query_geom: &Geometry<f64>,
-    target_type: GeoidType,
-    predicate: SpatialPredicate,
-    max_concurrency: usize,
-) -> Result<ResolvedRegion, String> {
+    let max_concurrency = max_concurrency.unwrap_or(DEFAULT_MAX_CONCURRENCY);
     if max_concurrency == 0 {
         return Err("max_concurrency must be at least 1".to_string());
     }
@@ -177,15 +158,21 @@ pub async fn resolve_geoids(
     query_geom: &Geometry<f64>,
     target_type: GeoidType,
     predicate: SpatialPredicate,
+    max_concurrency: Option<usize>,
 ) -> Result<Vec<Geoid>, String> {
-    Ok(
-        resolve_polygon(client, builder, query_geom, target_type, predicate)
-            .await?
-            .matched_geometries
-            .into_iter()
-            .map(|(geoid, _)| geoid)
-            .collect(),
+    Ok(resolve_polygon(
+        client,
+        builder,
+        query_geom,
+        target_type,
+        predicate,
+        max_concurrency,
     )
+    .await?
+    .matched_geometries
+    .into_iter()
+    .map(|(geoid, _)| geoid)
+    .collect())
 }
 
 fn result_from_matches(rows: Vec<(Geoid, Geometry<f64>)>) -> ResolvedRegion {

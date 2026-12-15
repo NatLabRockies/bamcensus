@@ -56,13 +56,13 @@ impl TigerAppCli {
         let geometry = parse_geometry_input(&self.polygon).unwrap();
         let builder = TigerResourceBuilder::new(self.year).unwrap();
         let client = build_retry_client();
-        let resolved = spatial_resolver::resolve_polygon_with_concurrency(
+        let resolved = spatial_resolver::resolve_polygon(
             &client,
             &builder,
             &geometry,
             self.output_resolution,
             predicate,
-            self.max_concurrency.get(),
+            Some(self.max_concurrency.get()),
         )
         .await
         .unwrap();
