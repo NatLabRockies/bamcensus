@@ -2,12 +2,11 @@ use super::{RetryBuilder, RetryConfig, DEFAULT_MAX_RETRIES};
 use crate::ops::http::{retry_transient_with, TransientError};
 use reqwest::Client;
 use reqwest_middleware::{ClientBuilder, ClientWithMiddleware};
-use reqwest_retry::{policies::ExponentialBackoff, RetryTransientMiddleware};
+use reqwest_retry::policies::ExponentialBackoff;
 use std::future::Future;
-use std::ops::Deref;
 
-/// HTTP client paired with its retry policy so both request-level middleware
-/// and body-streaming retries share the same configuration.
+/// HTTP client paired with its retry policy so requests and body-streaming
+/// operations share one retry budget via [`RetryClient::retry_transient`].
 #[derive(Clone)]
 pub struct RetryClient {
     client: ClientWithMiddleware,
@@ -17,14 +16,6 @@ pub struct RetryClient {
 impl Default for RetryClient {
     fn default() -> Self {
         Self::new(RetryConfig::Default)
-    }
-}
-
-impl Deref for RetryClient {
-    type Target = ClientWithMiddleware;
-
-    fn deref(&self) -> &Self::Target {
-        &self.client
     }
 }
 
@@ -49,31 +40,20 @@ impl RetryClient {
     }
 
     /// Preserve an existing [`reqwest::Client`]'s transport settings and
-    /// configure retries for both middleware and streaming operations.
+    /// configure the retry policy for [`Self::retry_transient`].
     pub fn from_client(client: Client, retries: RetryConfig) -> Self {
-        let builder = ClientBuilder::new(client);
+        let client = ClientBuilder::new(client).build();
         let policy = match retries {
-            RetryConfig::Disabled => {
-                return Self {
-                    client: builder.build(),
-                    policy: None,
-                }
-            }
+            RetryConfig::Disabled => None,
             RetryConfig::Default => {
-                ExponentialBackoff::builder().build_with_max_retries(DEFAULT_MAX_RETRIES)
+                Some(ExponentialBackoff::builder().build_with_max_retries(DEFAULT_MAX_RETRIES))
             }
             RetryConfig::Custom {
                 builder,
                 max_retries,
-            } => builder.build_with_max_retries(max_retries),
+            } => Some(builder.build_with_max_retries(max_retries)),
         };
-        let client = builder
-            .with(RetryTransientMiddleware::new_with_policy(policy))
-            .build();
-        Self {
-            client,
-            policy: Some(policy),
-        }
+        Self { client, policy }
     }
 
     /// Build a [`RetryClient`] with default exponential backoff and `max_retries`
@@ -122,5 +102,55 @@ impl RetryClient {
                 Err(TransientError::Transient(err) | TransientError::Permanent(err)) => Err(err),
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    use std::time::Duration;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn inner_client_does_not_apply_retry_middleware() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let server_attempts = attempts.clone();
+
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            server_attempts.fetch_add(1, Ordering::SeqCst);
+            let mut reader = BufReader::new(&mut socket);
+            let mut line = String::new();
+            loop {
+                line.clear();
+                assert!(reader.read_line(&mut line).await.unwrap() > 0);
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            socket
+                .write_all(
+                    b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await
+                .unwrap();
+        });
+
+        let client = RetryClient::builder()
+            .with_retry_bounds(Duration::from_millis(1), Duration::from_millis(10))
+            .with_max_retries(2)
+            .build();
+
+        let response = client.inner().get(&url).send().await.unwrap();
+        assert_eq!(response.status().as_u16(), 503);
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        server.await.unwrap();
     }
 }
