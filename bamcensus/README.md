@@ -89,7 +89,8 @@ async fn example(params: &AcsRegionQueryParams) -> Result<(), String> {
 ```
 
 LODES unavailable-year fallback is separate from HTTP retries and is unchanged.
-CLI and Python entry points continue to use defaults.
+`bamcensus tiger` accepts `--max-retries` (and `--max-concurrency`), while the
+other CLI and Python entry points continue to use defaults.
 
 ## Installation
 
