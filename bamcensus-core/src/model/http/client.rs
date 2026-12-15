@@ -68,7 +68,7 @@ impl RetryClient {
             } => builder.build_with_max_retries(max_retries),
         };
         let client = builder
-            .with(RetryTransientMiddleware::new_with_policy(policy.clone()))
+            .with(RetryTransientMiddleware::new_with_policy(policy))
             .build();
         Self {
             client,
