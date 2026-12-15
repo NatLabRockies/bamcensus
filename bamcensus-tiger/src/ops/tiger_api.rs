@@ -261,7 +261,7 @@ async fn download(client: &RetryClient, uri: &str, write_file: File) -> Result<(
             })?;
             let mut async_file = tokio::fs::File::from(attempt_file);
 
-            let response = client.get(uri).send().await.map_err(|e| {
+            let response = client.inner().get(uri).send().await.map_err(|e| {
                 TransientError::Transient(format!("failure retrieving TIGER zip archive: {e}"))
             })?;
             let status = response.status();
@@ -500,5 +500,49 @@ mod tests {
         );
         no_retry_server.await.unwrap();
         assert!(!no_retry_cache.exists());
+    }
+
+    #[tokio::test]
+    async fn persistent_503_respects_retry_budget() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("archive.zip");
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let uri = format!("http://{}/archive.zip", listener.local_addr().unwrap());
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let server_attempts = attempts.clone();
+
+        let server = tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                server_attempts.fetch_add(1, Ordering::SeqCst);
+                let mut reader = BufReader::new(&mut socket);
+                let mut line = String::new();
+                loop {
+                    line.clear();
+                    if reader.read_line(&mut line).await.unwrap() == 0 || line == "\r\n" {
+                        break;
+                    }
+                }
+                socket
+                    .write_all(
+                        b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    )
+                    .await
+                    .unwrap();
+            }
+        });
+
+        let client = RetryClient::builder()
+            .with_retry_bounds(Duration::from_millis(1), Duration::from_millis(10))
+            .with_max_retries(1)
+            .build();
+        let result = get_or_download_cached(&client, &uri, &cache).await;
+        assert!(result.is_err());
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        server.abort();
     }
 }

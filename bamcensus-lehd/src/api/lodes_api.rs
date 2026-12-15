@@ -37,7 +37,7 @@ async fn try_fetch_lodes_data(
 ) -> Result<Option<Vec<(Geoid, Vec<WacValue>)>>, String> {
     let Some(gzip_bytes) = client
         .retry_transient(|| async move {
-            let res = client.get(url).send().await.map_err(|e| {
+            let res = client.inner().get(url).send().await.map_err(|e| {
                 TransientError::Transient(format!("failure sending LODES HTTP request: {e}"))
             })?;
 
@@ -482,6 +482,52 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(rows.len(), 4);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn persistent_503_respects_retry_budget() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::time::Duration;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!(
+            "http://{}/ri_wac_S000_JT00_2021.csv.gz",
+            listener.local_addr().unwrap()
+        );
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let server_attempts = attempts.clone();
+
+        let server = tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                server_attempts.fetch_add(1, Ordering::SeqCst);
+                let mut reader = BufReader::new(&mut socket);
+                let mut line = String::new();
+                loop {
+                    line.clear();
+                    if reader.read_line(&mut line).await.unwrap() == 0 || line == "\r\n" {
+                        break;
+                    }
+                }
+                socket
+                    .write_all(
+                        b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    )
+                    .await
+                    .unwrap();
+            }
+        });
+
+        let client = RetryClient::builder()
+            .with_retry_bounds(Duration::from_millis(1), Duration::from_millis(10))
+            .with_max_retries(1)
+            .build();
+        let err = try_fetch_lodes_data(&client, &url, &[WacSegment::C000])
+            .await
+            .unwrap_err();
+        assert!(err.contains("503"), "{err}");
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
         server.abort();
     }
 }
