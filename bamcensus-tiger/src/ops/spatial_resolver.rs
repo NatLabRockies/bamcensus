@@ -39,10 +39,8 @@ pub async fn resolve_polygon(
     max_concurrency: Option<NonZeroUsize>,
 ) -> Result<ResolvedRegion, String> {
     let max_concurrency = max_concurrency.unwrap_or(DEFAULT_MAX_CONCURRENCY);
-    let region = RegionFilter::new_geometry(query_geom.clone(), predicate)?;
-    let RegionFilter::Geometry { geometry, .. } = region else {
-        unreachable!()
-    };
+    predicate.validate()?;
+    let geometry = RegionFilter::normalize_geometry(query_geom.clone())?;
     let polygons = match geometry {
         Geometry::Polygon(polygon) => vec![polygon],
         Geometry::MultiPolygon(multi) => multi.0,

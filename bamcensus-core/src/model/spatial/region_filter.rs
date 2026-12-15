@@ -51,6 +51,16 @@ impl RegionFilter {
         predicate: SpatialPredicate,
     ) -> Result<Self, String> {
         predicate.validate()?;
+        let geometry = Self::normalize_geometry(geometry)?;
+        Ok(Self::Geometry {
+            geometry,
+            predicate,
+        })
+    }
+
+    /// Normalize polygonal geometry collections to a multipolygon and validate
+    /// longitude/latitude coordinates.
+    pub fn normalize_geometry(geometry: Geometry<f64>) -> Result<Geometry<f64>, String> {
         let geometry = match geometry {
             Geometry::GeometryCollection(collection) => {
                 let mut polygons = Vec::new();
@@ -61,12 +71,8 @@ impl RegionFilter {
             }
             other => other,
         };
-        let region = Self::Geometry {
-            geometry,
-            predicate,
-        };
-        region.validate()?;
-        Ok(region)
+        validate_geometry(&geometry)?;
+        Ok(geometry)
     }
 
     /// Validate the predicate and polygonal longitude/latitude coordinates.

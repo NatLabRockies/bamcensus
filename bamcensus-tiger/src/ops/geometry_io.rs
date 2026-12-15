@@ -1,4 +1,4 @@
-use bamcensus_core::model::spatial::{RegionFilter, SpatialPredicate};
+use bamcensus_core::model::spatial::RegionFilter;
 use geo_types::{Geometry, GeometryCollection};
 use geojson::GeoJson;
 use std::{fs, path::Path};
@@ -56,10 +56,7 @@ pub fn parse_geometry_input(input: &str) -> Result<Geometry<f64>, String> {
             }
         }
     };
-    match RegionFilter::new_geometry(geometry, SpatialPredicate::Intersects)? {
-        RegionFilter::Geometry { geometry, .. } => Ok(geometry),
-        RegionFilter::Geoids(_) => unreachable!(),
-    }
+    RegionFilter::normalize_geometry(geometry)
 }
 
 fn parse_geojson(input: &str) -> Result<Geometry<f64>, String> {
