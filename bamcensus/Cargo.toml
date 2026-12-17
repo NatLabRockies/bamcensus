@@ -19,9 +19,6 @@ schemars = [
     "bamcensus-lehd/schemars",
 ]
 
-[lints]
-workspace = true
-
 [dependencies]
 bamcensus-acs = { workspace = true }
 bamcensus-core = { workspace = true }
@@ -47,3 +44,6 @@ shapefile = { workspace = true }
 tempfile = { workspace = true }
 tokio-test = { workspace = true }
 zip = { workspace = true }
+
+[lints]
+workspace = true

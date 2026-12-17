@@ -12,9 +12,6 @@ documentation = "https://docs.rs/bamcensus-py"
 name = "bamcensus_py"
 crate-type = ["cdylib"]
 
-[lints]
-workspace = true
-
 [dependencies]
 bamcensus = { workspace = true }
 bamcensus-acs = { workspace = true }
@@ -27,3 +24,6 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
 wkt = { workspace = true }
+
+[lints]
+workspace = true
