@@ -1,5 +1,7 @@
 use crate::error::TigerError;
-use crate::model::{TigerAttributes, TigerFeature, TigerFieldValue, TigerResource, TigerResourceBuilder};
+use crate::model::{
+    TigerAttributes, TigerFeature, TigerFieldValue, TigerResource, TigerResourceBuilder,
+};
 use bamcensus_core::model::identifier::Geoid;
 use bamcensus_core::model::identifier::GeoidType;
 use bamcensus_core::ops::http::{RetryClient, TransientError};
@@ -829,7 +831,10 @@ mod tests {
                 "NAME".to_string(),
                 FieldValue::Character(Some("Denver".to_string())),
             );
-            record.insert("ALAND".to_string(), FieldValue::Numeric(Some(397_000_000.0)));
+            record.insert(
+                "ALAND".to_string(),
+                FieldValue::Numeric(Some(397_000_000.0)),
+            );
             let poly: Polygon<f64> = polygon![
                 (x: -105.0, y: 39.0),
                 (x: -104.0, y: 39.0),

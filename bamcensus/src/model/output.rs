@@ -131,16 +131,16 @@ pub fn resolve_tiger_column_name(
     existing: &BTreeMap<String, OutputValue>,
     reserved: &[&str],
 ) -> String {
-    let collides = existing.contains_key(key)
-        || reserved
-            .iter()
-            .any(|res| res.eq_ignore_ascii_case(key));
+    let collides =
+        existing.contains_key(key) || reserved.iter().any(|res| res.eq_ignore_ascii_case(key));
     if !collides {
         return key.to_string();
     }
     let prefixed = format!("tiger_{key}");
     if !existing.contains_key(&prefixed)
-        && !reserved.iter().any(|res| res.eq_ignore_ascii_case(&prefixed))
+        && !reserved
+            .iter()
+            .any(|res| res.eq_ignore_ascii_case(&prefixed))
     {
         return prefixed;
     }
@@ -197,10 +197,9 @@ pub fn pivot_acs_rows(rows: Vec<AcsTigerRow>) -> Vec<OutputFeature> {
             idx
         };
 
-        features[idx].properties.insert(
-            row.acs_value.name,
-            OutputValue::from(&row.acs_value.value),
-        );
+        features[idx]
+            .properties
+            .insert(row.acs_value.name, OutputValue::from(&row.acs_value.value));
     }
 
     for (feature, attrs) in features.iter_mut().zip(tiger_by_idx) {

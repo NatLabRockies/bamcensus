@@ -102,9 +102,16 @@ pub async fn resolve_polygon_with_options(
         } else {
             None
         };
-        let rows =
-            load_resources(client, resources, &query, bounds, mode, max_concurrency, mode.is_some() && keep_tiger_fields)
-                .await?;
+        let rows = load_resources(
+            client,
+            resources,
+            &query,
+            bounds,
+            mode,
+            max_concurrency,
+            mode.is_some() && keep_tiger_fields,
+        )
+        .await?;
         if target_type == GeoidType::State {
             return Ok(result_from_matches(rows));
         }
@@ -139,9 +146,16 @@ pub async fn resolve_polygon_with_options(
     } else {
         None
     };
-    let counties =
-        load_resources(client, resources, &query, bounds, mode, max_concurrency, mode.is_some() && keep_tiger_fields)
-            .await?;
+    let counties = load_resources(
+        client,
+        resources,
+        &query,
+        bounds,
+        mode,
+        max_concurrency,
+        mode.is_some() && keep_tiger_fields,
+    )
+    .await?;
     if target_type == GeoidType::County {
         return Ok(result_from_matches(counties));
     }
@@ -192,10 +206,7 @@ fn result_from_matches(rows: Vec<LoadedResourceRow>) -> ResolvedRegion {
     result_with_parents(rows, parent_geoids)
 }
 
-fn result_with_parents(
-    rows: Vec<LoadedResourceRow>,
-    parent_geoids: Vec<Geoid>,
-) -> ResolvedRegion {
+fn result_with_parents(rows: Vec<LoadedResourceRow>, parent_geoids: Vec<Geoid>) -> ResolvedRegion {
     let mut matched_geometries = Vec::with_capacity(rows.len());
     let mut matched_attributes = HashMap::new();
     for (geoid, geometry, attrs) in rows {

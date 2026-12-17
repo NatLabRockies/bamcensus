@@ -76,9 +76,7 @@ pub fn write_tiger_output(
         OutputFormat::Csv => write_tiger_csv(rows, path),
         OutputFormat::GeoJson => {
             let path = path.ok_or_else(|| {
-                BamcensusError::InvalidCliArgs(
-                    "GeoJSON output requires --output-file".to_string(),
-                )
+                BamcensusError::InvalidCliArgs("GeoJSON output requires --output-file".to_string())
             })?;
             let features = features_from_tiger(rows);
             write_geojson(&features, path)
@@ -240,36 +238,37 @@ fn write_tiger_csv(
         Vec::new()
     };
 
-    let write_to = |writer: &mut csv::Writer<Box<dyn Write>>, label: &str| -> Result<(), BamcensusError> {
-        let mut header: Vec<String> = reserved.iter().map(|s| (*s).to_string()).collect();
-        header.extend(tiger_cols.iter().cloned());
-        writer
-            .write_record(&header)
-            .map_err(|source| BamcensusError::Csv {
-                context: format!("cannot write CSV header to {label}"),
-                source,
-            })?;
-        for (geoid, geom, attrs) in &rows {
-            let mut record = vec![geoid.geoid_string()];
-            if include_geometry {
-                record.push(geom.to_wkt()?);
-            }
-            if has_tiger_attrs {
-                append_tiger_record_cells(&mut record, attrs.as_ref(), &tiger_cols, &reserved);
-            }
+    let write_to =
+        |writer: &mut csv::Writer<Box<dyn Write>>, label: &str| -> Result<(), BamcensusError> {
+            let mut header: Vec<String> = reserved.iter().map(|s| (*s).to_string()).collect();
+            header.extend(tiger_cols.iter().cloned());
             writer
-                .write_record(&record)
+                .write_record(&header)
                 .map_err(|source| BamcensusError::Csv {
-                    context: format!("cannot write row to {label}"),
+                    context: format!("cannot write CSV header to {label}"),
                     source,
                 })?;
-        }
-        writer.flush().map_err(|source| BamcensusError::Io {
-            context: format!("cannot flush CSV {label}"),
-            source,
-        })?;
-        Ok(())
-    };
+            for (geoid, geom, attrs) in &rows {
+                let mut record = vec![geoid.geoid_string()];
+                if include_geometry {
+                    record.push(geom.to_wkt()?);
+                }
+                if has_tiger_attrs {
+                    append_tiger_record_cells(&mut record, attrs.as_ref(), &tiger_cols, &reserved);
+                }
+                writer
+                    .write_record(&record)
+                    .map_err(|source| BamcensusError::Csv {
+                        context: format!("cannot write row to {label}"),
+                        source,
+                    })?;
+            }
+            writer.flush().map_err(|source| BamcensusError::Io {
+                context: format!("cannot flush CSV {label}"),
+                source,
+            })?;
+            Ok(())
+        };
 
     match path {
         Some(p) => {
@@ -453,7 +452,10 @@ fn infer_dbf_columns(features: &[OutputFeature]) -> Vec<(String, DbfColKind)> {
                         }
                         OutputValue::Null => {}
                     }
-                    if matches!(val, OutputValue::Bool(_) | OutputValue::Integer(_) | OutputValue::Float(_)) {
+                    if matches!(
+                        val,
+                        OutputValue::Bool(_) | OutputValue::Integer(_) | OutputValue::Float(_)
+                    ) {
                         max_str_len = max_str_len.max(val.to_string().len());
                     }
                 }
@@ -525,9 +527,7 @@ pub fn write_shapefile(features: &[OutputFeature], path: &Path) -> Result<(), Ba
                 (None | Some(OutputValue::Null), DbfColKind::Integer | DbfColKind::Float) => {
                     FieldValue::Numeric(None)
                 }
-                (None | Some(OutputValue::Null), DbfColKind::Logical) => {
-                    FieldValue::Logical(None)
-                }
+                (None | Some(OutputValue::Null), DbfColKind::Logical) => FieldValue::Logical(None),
                 (Some(val), DbfColKind::Character(_)) => {
                     let mut s = val.to_string();
                     if s.len() > 254 {
@@ -541,9 +541,7 @@ pub fn write_shapefile(features: &[OutputFeature], path: &Path) -> Result<(), Ba
                 (Some(OutputValue::Float(f)), DbfColKind::Float | DbfColKind::Integer) => {
                     FieldValue::Numeric(Some(*f))
                 }
-                (Some(OutputValue::Bool(b)), DbfColKind::Logical) => {
-                    FieldValue::Logical(Some(*b))
-                }
+                (Some(OutputValue::Bool(b)), DbfColKind::Logical) => FieldValue::Logical(Some(*b)),
                 (Some(val), _) => FieldValue::Character(Some(val.to_string())),
             };
             record.insert(dbf_name.clone(), field_val);
@@ -584,13 +582,25 @@ mod tests {
         ]]));
 
         let mut attrs1 = TigerAttributes::new();
-        attrs1.insert("GEOID".to_string(), TigerFieldValue::String("08031".to_string()));
-        attrs1.insert("NAME".to_string(), TigerFieldValue::String("Denver".to_string()));
+        attrs1.insert(
+            "GEOID".to_string(),
+            TigerFieldValue::String("08031".to_string()),
+        );
+        attrs1.insert(
+            "NAME".to_string(),
+            TigerFieldValue::String("Denver".to_string()),
+        );
         attrs1.insert("ALAND".to_string(), TigerFieldValue::Integer(397_000_000));
 
         let mut attrs2 = TigerAttributes::new();
-        attrs2.insert("GEOID".to_string(), TigerFieldValue::String("08059".to_string()));
-        attrs2.insert("NAME".to_string(), TigerFieldValue::String("Jefferson".to_string()));
+        attrs2.insert(
+            "GEOID".to_string(),
+            TigerFieldValue::String("08059".to_string()),
+        );
+        attrs2.insert(
+            "NAME".to_string(),
+            TigerFieldValue::String("Jefferson".to_string()),
+        );
         attrs2.insert("ALAND".to_string(), TigerFieldValue::Integer(1_979_000_000));
 
         vec![
@@ -705,7 +715,9 @@ mod tests {
         assert!(shp_path.with_extension("shx").exists());
 
         let mut reader = shapefile::Reader::from_path(&shp_path).unwrap();
-        let records = reader.read_as::<shapefile::Polygon, shapefile::dbase::Record>().unwrap();
+        let records = reader
+            .read_as::<shapefile::Polygon, shapefile::dbase::Record>()
+            .unwrap();
         assert_eq!(records.len(), 2);
     }
 }

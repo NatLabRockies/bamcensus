@@ -65,7 +65,12 @@ pub fn dataset_with_features<T>(
     let tiger_lookup = tiger_features
         .into_iter()
         .flatten()
-        .map(|feature| (feature.geoid.clone(), (feature.geometry, feature.attributes)))
+        .map(|feature| {
+            (
+                feature.geoid.clone(),
+                (feature.geometry, feature.attributes),
+            )
+        })
         .collect::<HashMap<Geoid, (Geometry, Option<TigerAttributes>)>>();
 
     let (join_dataset, join_errors) = data_rows

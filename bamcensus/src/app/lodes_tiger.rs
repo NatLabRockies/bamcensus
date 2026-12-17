@@ -321,12 +321,7 @@ pub async fn run_region_with_options(
             }
         })
         .collect();
-    finish_feature_response(
-        rows,
-        vec![features],
-        tiger_errors,
-        response.selected_years,
-    )
+    finish_feature_response(rows, vec![features], tiger_errors, response.selected_years)
 }
 
 fn spatial_lodes_queries(
