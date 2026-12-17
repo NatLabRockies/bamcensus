@@ -1,6 +1,7 @@
 use std::fmt::Display;
 
 use super::{fips, geoid::Geoid};
+use crate::error::GeoidError;
 use clap::ValueEnum;
 use itertools::Itertools;
 use serde::{Deserialize, Serialize};
@@ -34,23 +35,32 @@ impl Display for GeoidType {
 }
 
 impl GeoidType {
-    pub fn geoid_from_str(&self, value: &str) -> Result<Geoid, String> {
+    pub fn geoid_from_str(&self, value: &str) -> Result<Geoid, GeoidError> {
+        if !value.is_ascii() {
+            return Err(GeoidError::NonAscii {
+                value: value.to_string(),
+            });
+        }
         let value_len = value.len();
         match self {
             GeoidType::State => {
                 if value_len != 2 {
-                    Err(format!(
-                        "for state geoid, expected 2-digit value, found: {value}"
-                    ))
+                    Err(GeoidError::ExpectedLength {
+                        geoid_type: *self,
+                        expected: "2",
+                        found: value.to_string(),
+                    })
                 } else {
                     self.geoid_from_slice_of_strings(&[value.to_string()])
                 }
             }
             GeoidType::County => {
                 if value_len != 5 {
-                    Err(format!(
-                        "for county geoid, expected 5-digit value, found: {value}"
-                    ))
+                    Err(GeoidError::ExpectedLength {
+                        geoid_type: *self,
+                        expected: "5",
+                        found: value.to_string(),
+                    })
                 } else {
                     self.geoid_from_slice_of_strings(&[
                         value[0..2].to_string(),
@@ -60,9 +70,11 @@ impl GeoidType {
             }
             GeoidType::CountySubdivision => {
                 if value_len != 10 {
-                    Err(format!(
-                        "for county subdivision geoid, expected 10-digit value, found: {value}"
-                    ))
+                    Err(GeoidError::ExpectedLength {
+                        geoid_type: *self,
+                        expected: "10",
+                        found: value.to_string(),
+                    })
                 } else {
                     self.geoid_from_slice_of_strings(&[
                         value[0..2].to_string(),
@@ -73,9 +85,11 @@ impl GeoidType {
             }
             GeoidType::Place => {
                 if value_len != 7 {
-                    Err(format!(
-                        "for place geoid, expected 7-digit value, found: {value}"
-                    ))
+                    Err(GeoidError::ExpectedLength {
+                        geoid_type: *self,
+                        expected: "7",
+                        found: value.to_string(),
+                    })
                 } else {
                     self.geoid_from_slice_of_strings(&[
                         value[0..2].to_string(),
@@ -85,9 +99,11 @@ impl GeoidType {
             }
             GeoidType::CensusTract => {
                 if value_len != 11 {
-                    Err(format!(
-                        "for census tract geoid, expected 11-digit value, found: {value}"
-                    ))
+                    Err(GeoidError::ExpectedLength {
+                        geoid_type: *self,
+                        expected: "11",
+                        found: value.to_string(),
+                    })
                 } else {
                     self.geoid_from_slice_of_strings(&[
                         value[0..2].to_string(),
@@ -98,9 +114,11 @@ impl GeoidType {
             }
             GeoidType::BlockGroup => {
                 if value_len != 12 {
-                    Err(format!(
-                        "for block group geoid, expected 12-digit value, found: {value}"
-                    ))
+                    Err(GeoidError::ExpectedLength {
+                        geoid_type: *self,
+                        expected: "12",
+                        found: value.to_string(),
+                    })
                 } else {
                     self.geoid_from_slice_of_strings(&[
                         value[0..2].to_string(),
@@ -112,9 +130,11 @@ impl GeoidType {
             }
             GeoidType::Block => {
                 if value_len != 15 && value_len != 16 {
-                    Err(format!(
-                        "for block geoid, expected 15 or 16-digit value, found: {value} with length {value_len}"
-                    ))
+                    Err(GeoidError::ExpectedLength {
+                        geoid_type: *self,
+                        expected: "15 or 16",
+                        found: value.to_string(),
+                    })
                 } else {
                     self.geoid_from_slice_of_strings(&[
                         value[0..2].to_string(),
@@ -126,15 +146,17 @@ impl GeoidType {
             }
         }
     }
-    pub fn geoid_from_slice_of_strings(&self, vals: &[String]) -> Result<Geoid, String> {
+    pub fn geoid_from_slice_of_strings(&self, vals: &[String]) -> Result<Geoid, GeoidError> {
         match self {
             GeoidType::State => {
                 let arr = as_usizes(vals)?;
                 if arr.len() != 1 {
-                    Err(format!(
-                        "for state-level query, expected 1 geoid column, found: {}",
-                        arr.into_iter().join(",")
-                    ))
+                    Err(GeoidError::ColumnCountMismatch {
+                        geoid_type: *self,
+                        expected: 1,
+                        found: arr.len(),
+                        values: arr.into_iter().join(","),
+                    })
                 } else {
                     Ok(Geoid::State(fips::State(arr[0])))
                 }
@@ -142,10 +164,12 @@ impl GeoidType {
             GeoidType::County => {
                 let arr = as_usizes(vals)?;
                 if arr.len() != 2 {
-                    Err(format!(
-                        "for county-level query, expected 2 geoid columns, found: {}",
-                        arr.into_iter().join(",")
-                    ))
+                    Err(GeoidError::ColumnCountMismatch {
+                        geoid_type: *self,
+                        expected: 2,
+                        found: arr.len(),
+                        values: arr.into_iter().join(","),
+                    })
                 } else {
                     Ok(Geoid::County(fips::State(arr[0]), fips::County(arr[1])))
                 }
@@ -153,10 +177,12 @@ impl GeoidType {
             GeoidType::CountySubdivision => {
                 let arr = as_usizes(vals)?;
                 if arr.len() != 3 {
-                    Err(format!(
-                        "for county subdivision-level query, expected 3 geoid columns, found: {}",
-                        arr.into_iter().join(",")
-                    ))
+                    Err(GeoidError::ColumnCountMismatch {
+                        geoid_type: *self,
+                        expected: 3,
+                        found: arr.len(),
+                        values: arr.into_iter().join(","),
+                    })
                 } else {
                     Ok(Geoid::CountySubdivision(
                         fips::State(arr[0]),
@@ -168,10 +194,12 @@ impl GeoidType {
             GeoidType::Place => {
                 let arr = as_usizes(vals)?;
                 if arr.len() != 2 {
-                    Err(format!(
-                        "for place-level query, expected 2 geoid columns, found: {}",
-                        arr.into_iter().join(",")
-                    ))
+                    Err(GeoidError::ColumnCountMismatch {
+                        geoid_type: *self,
+                        expected: 2,
+                        found: arr.len(),
+                        values: arr.into_iter().join(","),
+                    })
                 } else {
                     Ok(Geoid::Place(fips::State(arr[0]), fips::Place(arr[1])))
                 }
@@ -179,10 +207,12 @@ impl GeoidType {
             GeoidType::CensusTract => {
                 let arr = as_usizes(vals)?;
                 if arr.len() != 3 {
-                    Err(format!(
-                        "for census tract-level query, expected 3 geoid column, found: {}",
-                        arr.into_iter().join(",")
-                    ))
+                    Err(GeoidError::ColumnCountMismatch {
+                        geoid_type: *self,
+                        expected: 3,
+                        found: arr.len(),
+                        values: arr.into_iter().join(","),
+                    })
                 } else {
                     Ok(Geoid::CensusTract(
                         fips::State(arr[0]),
@@ -195,11 +225,12 @@ impl GeoidType {
                 let arr = as_usizes(vals)?;
                 let arr_len = arr.len();
                 if arr_len != 4 {
-                    Err(format!(
-                        "for block group-level query, expected 4 geoid columns, found: {} with length {}",
-                        arr.into_iter().join(","),
-                        arr_len
-                    ))
+                    Err(GeoidError::ColumnCountMismatch {
+                        geoid_type: *self,
+                        expected: 4,
+                        found: arr_len,
+                        values: arr.into_iter().join(","),
+                    })
                 } else {
                     Ok(Geoid::BlockGroup(
                         fips::State(arr[0]),
@@ -212,10 +243,12 @@ impl GeoidType {
             GeoidType::Block => {
                 let arr = as_usizes(vals)?;
                 if arr.len() != 4 {
-                    Err(format!(
-                        "for block-level query, expected 4 geoid columns, found: {}",
-                        arr.into_iter().join(",")
-                    ))
+                    Err(GeoidError::ColumnCountMismatch {
+                        geoid_type: *self,
+                        expected: 4,
+                        found: arr.len(),
+                        values: arr.into_iter().join(","),
+                    })
                 } else {
                     Ok(Geoid::Block(
                         fips::State(arr[0]),
@@ -230,17 +263,16 @@ impl GeoidType {
 }
 
 /// helper function to convert a slice of strings into u64s used to build fips::* values.
-fn as_usizes(arr: &[String]) -> Result<Vec<u64>, String> {
+fn as_usizes(arr: &[String]) -> Result<Vec<u64>, GeoidError> {
     arr.iter()
         .map(|v| {
-            let v_u64 = v.parse::<u64>().map_err(|e| {
-                format!(
-                    "raw geoid value should be a string wrapping an integer, found '{v}'. error: {e}"
-                )
-            })?;
-            Ok(v_u64)
+            v.parse::<u64>()
+                .map_err(|source| GeoidError::InvalidNumericComponent {
+                    value: v.clone(),
+                    source,
+                })
         })
-        .collect::<Result<Vec<u64>, String>>()
+        .collect::<Result<Vec<u64>, GeoidError>>()
 }
 
 #[cfg(test)]

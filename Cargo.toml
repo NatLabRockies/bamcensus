@@ -45,3 +45,8 @@ tokio-test = "0.4.6"
 tokio-util = { version = "0.7.20", features = ["compat"] }
 wkt = { version = "0.15.0", features = ["serde"] }
 zip = "9.9.0"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"

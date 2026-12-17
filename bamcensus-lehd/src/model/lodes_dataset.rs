@@ -146,19 +146,19 @@ impl LodesDataset {
         }
     }
 
-    pub fn create_query(&self, geoid: &Geoid) -> Result<LodesQuery, String> {
+    pub fn create_query(&self, geoid: &Geoid) -> Result<LodesQuery, crate::error::LehdError> {
         LodesQuery::new(*self, geoid)
     }
 
     /// creates a URI to a LODES datasets based on the directory and file
     /// naming conventions described in the LODESTechDoc8.1.pdf file.
     /// see <https://lehd.ces.census.gov/data/lodes/LODES8/LODESTechDoc8.1.pdf>
-    pub fn create_uri(&self, geoid: &Geoid) -> Result<String, String> {
+    pub fn create_uri(&self, geoid: &Geoid) -> Result<String, crate::error::LehdError> {
         let sc: StateCode = geoid.to_state().try_into()?;
         self.create_uri_for_state(&sc)
     }
 
-    pub fn create_uri_for_state(&self, sc: &StateCode) -> Result<String, String> {
+    pub fn create_uri_for_state(&self, sc: &StateCode) -> Result<String, crate::error::LehdError> {
         let state_code = sc.to_state_abbreviation();
         match self {
             LodesDataset::OD {
@@ -296,14 +296,13 @@ impl LodesDataset {
 
 /// as outlined in the tech doc, some states do not have WAC or OD data for certain years
 /// see <https://lehd.ces.census.gov/data/lodes/LODES8/LODESTechDoc8.1.pdf>
-fn validate_availability(year: u64, state_code: &StateCode) -> Result<(), String> {
+fn validate_availability(year: u64, state_code: &StateCode) -> Result<(), crate::error::LehdError> {
     let err = || {
-        Err(format!(
-            "WAC is not available in {} for {} (code {})",
+        Err(crate::error::LehdError::UnavailableStateYear {
             year,
-            state_code.to_full_name(),
-            state_code.to_fips_string()
-        ))
+            state_name: state_code.to_full_name(),
+            state_fips: state_code.to_fips_string(),
+        })
     };
     match (year, state_code) {
         (2002, StateCode::Arkansas) => err(),

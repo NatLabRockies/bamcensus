@@ -1,5 +1,6 @@
 use super::acs_tiger::{self, AcsRegionQueryParams};
 use super::region_args::RegionCliArgs;
+use crate::error::BamcensusError;
 use crate::model::acs_tiger_output_row::AcsTigerOutputRow;
 use bamcensus_acs::model::AcsType;
 use bamcensus_core::model::identifier::GeoidType;
@@ -32,12 +33,11 @@ pub struct AcsTigerAppCli {
 }
 
 impl AcsTigerAppCli {
-    pub async fn run(&self) {
+    pub async fn run(&self) -> Result<(), BamcensusError> {
         let acs_get_query = self.acs_query.split(',').map(String::from).collect_vec();
         let region = self
             .region
-            .to_region_filter(self.output_resolution, false)
-            .unwrap();
+            .to_region_filter(self.output_resolution, false)?;
         let params = AcsRegionQueryParams {
             base_url: None,
             year: self.year,
@@ -62,7 +62,7 @@ impl AcsTigerAppCli {
             }
             Some(f) => f.clone(),
         };
-        let res = acs_tiger::run_region(&params).await.unwrap();
+        let res = acs_tiger::run_region(&params).await?;
         let total_errors = res.tiger_errors.len() + res.join_errors.len();
         println!(
             "found {} responses, {} errors",
@@ -83,11 +83,27 @@ impl AcsTigerAppCli {
             }
         }
 
-        let mut writer = csv::WriterBuilder::new().from_path(filename).unwrap();
+        let mut writer = csv::WriterBuilder::new()
+            .from_path(&filename)
+            .map_err(|source| BamcensusError::Csv {
+                context: format!("cannot open output CSV {filename}"),
+                source,
+            })?;
         for row in res.join_dataset {
             let out_row = AcsTigerOutputRow::from(row);
-            writer.serialize(out_row).unwrap();
+            writer
+                .serialize(out_row)
+                .map_err(|source| BamcensusError::Csv {
+                    context: format!("cannot write row to {filename}"),
+                    source,
+                })?;
         }
+
+        writer.flush().map_err(|source| BamcensusError::Io {
+            context: format!("cannot flush output CSV {filename}"),
+            source,
+        })?;
+        Ok(())
     }
 }
 

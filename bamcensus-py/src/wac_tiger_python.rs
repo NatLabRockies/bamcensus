@@ -1,3 +1,4 @@
+use crate::error::{bamcensus_err_to_py, lehd_err_to_py};
 use crate::py_args::{
     get_comma_separated, get_opt_string, get_opt_string_deserializable, get_output_resolution,
     get_region_filter,
@@ -8,7 +9,7 @@ use bamcensus_lehd::model::{FallbackPolicy, LodesDataset, WacSegment};
 use itertools::Itertools;
 use pyo3::types::PyDict;
 use pyo3::types::PyList;
-use pyo3::{exceptions::PyException, prelude::*};
+use pyo3::{exceptions::PyRuntimeError, prelude::*};
 use std::str::FromStr;
 use wkt::ToWkt;
 
@@ -38,8 +39,7 @@ pub fn run_wac_tiger_python<'a>(
         get_comma_separated("wac_segments", kwds)?.unwrap_or_else(|| vec![WacSegment::default()]);
     let wildcard = get_output_resolution(kwds)?;
     let fallback_policy = match get_opt_string("fallback_policy", kwds)? {
-        Some(policy_str) => FallbackPolicy::from_str(&policy_str)
-            .map_err(|e| PyException::new_err(format!("invalid fallback_policy argument: {e}")))?,
+        Some(policy_str) => FallbackPolicy::from_str(&policy_str).map_err(lehd_err_to_py)?,
         None => FallbackPolicy::FailAlways,
     };
 
@@ -49,19 +49,17 @@ pub fn run_wac_tiger_python<'a>(
         .enable_all()
         .build()
         .map_err(|e| {
-            PyException::new_err(format!("failure creating async rust tokio runtime: {e}"))
+            PyRuntimeError::new_err(format!("failure creating async rust tokio runtime: {e}"))
         })?;
-    let result = runtime.block_on(future).map_err(|e| {
-        PyException::new_err(format!("failure running LODES WAC + TIGER workflow: {e}"))
-    })?;
+    let result = runtime.block_on(future).map_err(bamcensus_err_to_py)?;
 
     if !result.tiger_errors.is_empty() {
         let msg = result.tiger_errors.iter().join(",");
-        return Err(PyException::new_err(format!("tiger errors: {msg}")));
+        return Err(PyRuntimeError::new_err(format!("tiger errors: {msg}")));
     }
     if !result.join_errors.is_empty() {
         let msg = result.join_errors.iter().join(",");
-        return Err(PyException::new_err(format!("join errors: {msg}")));
+        return Err(PyRuntimeError::new_err(format!("join errors: {msg}")));
     }
 
     let vals = result

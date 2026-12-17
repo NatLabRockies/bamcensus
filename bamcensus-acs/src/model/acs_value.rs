@@ -1,3 +1,4 @@
+use crate::error::AcsError;
 use serde::{Deserialize, Serialize};
 use std::fmt::Display;
 
@@ -23,15 +24,20 @@ impl AcsValue {
     ///   > cannot parse acs value for B01001_001E as number, found \"3889\""
     ///
     /// this method also ensures we are dealing with a trimmed string before attempting to parse it as a number.
-    pub fn as_f64_safe(&self) -> Result<f64, String> {
+    pub fn as_f64_safe(&self) -> Result<f64, AcsError> {
         let value_str = self
             .value
             .as_str()
-            .ok_or_else(|| format!("failed to decode value as string: {}", self.value))?;
+            .ok_or_else(|| AcsError::ValueNotString {
+                value: self.value.clone(),
+            })?;
         value_str
             .trim()
             .parse::<f64>()
-            .map_err(|e| format!("failed to decode value as f64: {e}"))
+            .map_err(|source| AcsError::ValueNotF64 {
+                value: value_str.to_string(),
+                source,
+            })
     }
 }
 

@@ -92,7 +92,7 @@ impl AcsApiQueryParams {
     /// let api_url = api_query_params.build_url().unwrap();
     /// assert_eq!(api_url, String::from("https://api.census.gov/data/2022/acs/acs5?get=NAME,B01001_001E&for=county:*&in=state:08"))
     /// ```
-    pub fn build_url(&self) -> Result<String, String> {
+    pub fn build_url(&self) -> Result<String, crate::error::AcsError> {
         let dataset_url = self.acs_dataset_url();
         let get_query = self.get_query.iter().join(",");
         let for_query = self.for_query.to_query_key();

@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use bamcensus::app::{acs_tiger, lodes_tiger};
 use bamcensus_acs::model::AcsType;
 use bamcensus_core::model::identifier::{Geoid, GeoidType, HasGeoidString};
@@ -115,7 +117,7 @@ fn polygon_acs_joins_cached_geometries_and_filters_wildcard_results() {
                 .with_max_retries(1)
                 .build();
             let error = acs_tiger::run_region_with_client(&disabled, &params).await.err().unwrap();
-            assert!(error.contains("503"));
+            assert!(error.to_string().contains("503"));
             let spatial = acs_tiger::run_region_with_client(&custom, &params).await.unwrap();
             assert!(spatial.tiger_errors.is_empty() && spatial.join_errors.is_empty());
             assert_eq!(spatial.join_dataset.len(), 2);
@@ -126,7 +128,7 @@ fn polygon_acs_joins_cached_geometries_and_filters_wildcard_results() {
             params.region = RegionFilter::Geoids(vec![Geoid::try_from("08031000100").unwrap()]);
             params.output_resolution = None;
             let error = acs_tiger::run_region_with_client(&disabled, &params).await.err().unwrap();
-            assert!(error.contains("503"));
+            assert!(error.to_string().contains("503"));
             let explicit = acs_tiger::run_region_with_client(&custom, &params).await.unwrap();
             assert_eq!(explicit.join_dataset.len(), 2);
             assert_eq!(explicit.join_dataset[0].geometry, spatial.join_dataset[0].geometry);
@@ -172,7 +174,7 @@ fn polygon_acs_joins_cached_geometries_and_filters_wildcard_results() {
             let unsupported = lodes_tiger::run_region(&territory, &Some(GeoidType::County), &[WacSegment::C000], &dataset, FallbackPolicy::FailAlways).await.unwrap();
             assert!(unsupported.join_dataset.is_empty() && unsupported.join_errors.is_empty());
             assert_eq!(unsupported.tiger_errors.len(), 1);
-            assert!(unsupported.tiger_errors[0].contains("72"));
+            assert!(unsupported.tiger_errors[0].to_string().contains("72"));
         });
         return;
     }
@@ -230,7 +232,7 @@ fn polygon_lodes_workflow_matches_explicit_geoid_query() {
             assert!(wac.tiger_errors.is_empty() && wac.join_errors.is_empty());
             let first = &wac.join_dataset[0];
             let explicit = lodes_tiger::run(
-                &vec![first.geoid.clone()],
+                std::slice::from_ref(&first.geoid),
                 &Some(GeoidType::CensusTract),
                 &[WacSegment::C000],
                 &dataset,

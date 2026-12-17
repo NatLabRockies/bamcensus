@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use bamcensus_core::model::identifier::{fips, Geoid, GeoidType, HasGeoidString};
 use bamcensus_core::model::spatial::SpatialPredicate;
 use bamcensus_core::ops::http::RetryClient;

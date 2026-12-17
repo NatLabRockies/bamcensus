@@ -22,7 +22,11 @@ reqwest-middleware = { workspace = true }
 serde = { workspace = true }
 shapefile = { workspace = true }
 tempfile = { workspace = true }
+thiserror = { workspace = true }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 wkt = { workspace = true }
 zip = { workspace = true }
+
+[lints]
+workspace = true

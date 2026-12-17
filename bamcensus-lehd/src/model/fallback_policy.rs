@@ -103,7 +103,7 @@ impl fmt::Display for FallbackPolicy {
 }
 
 impl std::str::FromStr for FallbackPolicy {
-    type Err = String;
+    type Err = crate::error::LehdError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
@@ -112,43 +112,73 @@ impl std::str::FromStr for FallbackPolicy {
                 let n_str = s
                     .strip_prefix("try_")
                     .and_then(|s| s.strip_suffix("_years_back"))
-                    .ok_or_else(|| format!("invalid fallback policy format: {}", s))?;
-                let n = n_str
-                    .parse::<u64>()
-                    .map_err(|_| format!("invalid year count: {}", n_str))?;
+                    .ok_or_else(|| {
+                        crate::error::LehdError::InvalidFallbackPolicy(format!(
+                            "invalid fallback policy format: {}",
+                            s
+                        ))
+                    })?;
+                let n = n_str.parse::<u64>().map_err(|_| {
+                    crate::error::LehdError::InvalidFallbackPolicy(format!(
+                        "invalid year count: {}",
+                        n_str
+                    ))
+                })?;
                 Ok(FallbackPolicy::TryPreviousYears(n))
             }
             s if s.starts_with("try_") && s.ends_with("_years_forward") => {
                 let n_str = s
                     .strip_prefix("try_")
                     .and_then(|s| s.strip_suffix("_years_forward"))
-                    .ok_or_else(|| format!("invalid fallback policy format: {}", s))?;
-                let n = n_str
-                    .parse::<u64>()
-                    .map_err(|_| format!("invalid year count: {}", n_str))?;
+                    .ok_or_else(|| {
+                        crate::error::LehdError::InvalidFallbackPolicy(format!(
+                            "invalid fallback policy format: {}",
+                            s
+                        ))
+                    })?;
+                let n = n_str.parse::<u64>().map_err(|_| {
+                    crate::error::LehdError::InvalidFallbackPolicy(format!(
+                        "invalid year count: {}",
+                        n_str
+                    ))
+                })?;
                 Ok(FallbackPolicy::TryNextYears(n))
             }
-            s if s.starts_with("bidirectional_") => {
-                let rest = s.strip_prefix("bidirectional_").unwrap();
-                let parts: Vec<&str> = rest.split("_back_").collect();
-                if parts.len() != 2 {
-                    return Err(format!("invalid bidirectional format: {}", s));
+            _ => {
+                if let Some(rest) = s.strip_prefix("bidirectional_") {
+                    let parts: Vec<&str> = rest.split("_back_").collect();
+                    if parts.len() != 2 {
+                        return Err(crate::error::LehdError::InvalidFallbackPolicy(format!(
+                            "invalid bidirectional format: {}",
+                            s
+                        )));
+                    }
+                    let past = parts[0].parse::<u64>().map_err(|_| {
+                        crate::error::LehdError::InvalidFallbackPolicy(format!(
+                            "invalid past year count: {}",
+                            parts[0]
+                        ))
+                    })?;
+                    let future_str = parts[1].strip_suffix("_forward").ok_or_else(|| {
+                        crate::error::LehdError::InvalidFallbackPolicy(format!(
+                            "invalid bidirectional suffix: {}",
+                            s
+                        ))
+                    })?;
+                    let future = future_str.parse::<u64>().map_err(|_| {
+                        crate::error::LehdError::InvalidFallbackPolicy(format!(
+                            "invalid future year count: {}",
+                            future_str
+                        ))
+                    })?;
+                    Ok(FallbackPolicy::BiDirectional { past, future })
+                } else {
+                    Err(crate::error::LehdError::InvalidFallbackPolicy(format!(
+                        "unknown fallback policy: {}. valid options: fail_always, try_N_years_back, try_N_years_forward, bidirectional_N_back_M_forward",
+                        s
+                    )))
                 }
-                let past = parts[0]
-                    .parse::<u64>()
-                    .map_err(|_| format!("invalid past year count: {}", parts[0]))?;
-                let future_str = parts[1]
-                    .strip_suffix("_forward")
-                    .ok_or_else(|| format!("invalid bidirectional suffix: {}", s))?;
-                let future = future_str
-                    .parse::<u64>()
-                    .map_err(|_| format!("invalid future year count: {}", future_str))?;
-                Ok(FallbackPolicy::BiDirectional { past, future })
             }
-            _ => Err(format!(
-                "unknown fallback policy: {}. valid options: fail_always, try_N_years_back, try_N_years_forward, bidirectional_N_back_M_forward",
-                s
-            )),
         }
     }
 }

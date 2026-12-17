@@ -1,3 +1,4 @@
+use crate::error::AcsError;
 use bamcensus_core::model::identifier::{fips, Geoid, GeoidType, HasGeoidString};
 use serde::{Deserialize, Serialize};
 use std::rc::Rc;
@@ -75,74 +76,87 @@ impl AcsGeoidQuery {
     ///
     /// URL query string for calls to the US Census ACS API "for" section, which set the
     /// spatial scope and granularity of the query result.
-    pub fn new(geoid: Option<Geoid>, wildcard: Option<GeoidType>) -> Result<AcsGeoidQuery, String> {
+    pub fn new(
+        geoid: Option<Geoid>,
+        wildcard: Option<GeoidType>,
+    ) -> Result<AcsGeoidQuery, AcsError> {
         use Geoid as G;
         use GeoidType as GT;
 
         match (geoid, wildcard) {
             // ~~ errors ~~
             // - invalid combinations of geoid/wildcard values
-            (None, None) => Err(String::from(
+            (None, None) => Err(AcsError::InvalidQuery(String::from(
                 "cannot create query without at least a geoid or wildcard",
-            )),
-            (None, Some(GT::CountySubdivision)) => Err(String::from(
+            ))),
+            (None, Some(GT::CountySubdivision)) => Err(AcsError::InvalidQuery(String::from(
                 "cannot create county subdivision query without State Geoid",
-            )),
-            (None, Some(GT::CensusTract)) => Err(String::from(
+            ))),
+            (None, Some(GT::CensusTract)) => Err(AcsError::InvalidQuery(String::from(
                 "cannot create census tract query without State Geoid",
-            )),
-            (None, Some(GT::BlockGroup)) => Err(String::from(
+            ))),
+            (None, Some(GT::BlockGroup)) => Err(AcsError::InvalidQuery(String::from(
                 "cannot create block group query without State + County Geoids",
-            )),
-            (_, Some(GT::Block)) => Err(String::from("acs does not support block-level queries")),
-            (Some(G::Block(_, _, _, _)), _) => {
-                Err(String::from("acs does not support block-level queries"))
-            }
+            ))),
+            (_, Some(GT::Block)) => Err(AcsError::InvalidQuery(String::from(
+                "acs does not support block-level queries",
+            ))),
+            (Some(G::Block(_, _, _, _)), _) => Err(AcsError::InvalidQuery(String::from(
+                "acs does not support block-level queries",
+            ))),
 
-            (Some(Geoid::State(_)), Some(GT::BlockGroup)) => Err(String::from(
-                "cannot create block group query without County Geoid",
+            (Some(Geoid::State(_)), Some(GT::BlockGroup)) => Err(AcsError::InvalidQuery(
+                String::from("cannot create block group query without County Geoid"),
             )),
-            (Some(Geoid::County(_, _)), Some(GT::Place)) => Err(String::from(
-                "cannot append a 'Place' wildcard to a County Geoid",
+            (Some(Geoid::County(_, _)), Some(GT::Place)) => Err(AcsError::InvalidQuery(
+                String::from("cannot append a 'Place' wildcard to a County Geoid"),
             )),
-            (Some(G::CountySubdivision(_, _, _)), Some(GT::Place)) => Err(String::from(
-                "cannot append a 'Place' wildcard to a CountySubdivision Geoid",
+            (Some(G::CountySubdivision(_, _, _)), Some(GT::Place)) => Err(AcsError::InvalidQuery(
+                String::from("cannot append a 'Place' wildcard to a CountySubdivision Geoid"),
             )),
-            (Some(G::CountySubdivision(_, _, _)), Some(GT::CensusTract)) => Err(String::from(
-                "cannot append a 'CensusTract' wildcard to a CountySubdivision Geoid",
+            (Some(G::CountySubdivision(_, _, _)), Some(GT::CensusTract)) => {
+                Err(AcsError::InvalidQuery(String::from(
+                    "cannot append a 'CensusTract' wildcard to a CountySubdivision Geoid",
+                )))
+            }
+            (Some(G::CountySubdivision(_, _, _)), Some(GT::BlockGroup)) => {
+                Err(AcsError::InvalidQuery(String::from(
+                    "cannot append a 'BlockGroup' wildcard to a CountySubdivision Geoid",
+                )))
+            }
+            (Some(Geoid::Place(_, _)), Some(GT::County)) => Err(AcsError::InvalidQuery(
+                String::from("cannot append a 'County' wildcard to a Place Geoid"),
             )),
-            (Some(G::CountySubdivision(_, _, _)), Some(GT::BlockGroup)) => Err(String::from(
-                "cannot append a 'BlockGroup' wildcard to a CountySubdivision Geoid",
+            (Some(Geoid::Place(_, _)), Some(GT::CountySubdivision)) => Err(AcsError::InvalidQuery(
+                String::from("cannot append a 'CountySubdivision' wildcard to a Place Geoid"),
             )),
-            (Some(Geoid::Place(_, _)), Some(GT::County)) => Err(String::from(
-                "cannot append a 'County' wildcard to a Place Geoid",
+            (Some(Geoid::Place(_, _)), Some(GT::CensusTract)) => Err(AcsError::InvalidQuery(
+                String::from("cannot append a 'CensusTract' wildcard to a Place Geoid"),
             )),
-            (Some(Geoid::Place(_, _)), Some(GT::CountySubdivision)) => Err(String::from(
-                "cannot append a 'CountySubdivision' wildcard to a Place Geoid",
+            (Some(Geoid::Place(_, _)), Some(GT::BlockGroup)) => Err(AcsError::InvalidQuery(
+                String::from("cannot append a 'BlockGroup' wildcard to a Place Geoid"),
             )),
-            (Some(Geoid::Place(_, _)), Some(GT::CensusTract)) => Err(String::from(
-                "cannot append a 'CensusTract' wildcard to a Place Geoid",
+            (Some(Geoid::CensusTract(_, _, _)), Some(GT::State)) => Err(AcsError::InvalidQuery(
+                String::from("cannot append a 'State' wildcard to a CensusTract Geoid"),
             )),
-            (Some(Geoid::Place(_, _)), Some(GT::BlockGroup)) => Err(String::from(
-                "cannot append a 'BlockGroup' wildcard to a Place Geoid",
+            (Some(Geoid::CensusTract(_, _, _)), Some(GT::CountySubdivision)) => {
+                Err(AcsError::InvalidQuery(String::from(
+                    "cannot append a 'CountySubdivision' wildcard to a CensusTract Geoid",
+                )))
+            }
+            (Some(Geoid::CensusTract(_, _, _)), Some(GT::Place)) => Err(AcsError::InvalidQuery(
+                String::from("cannot append a 'Place' wildcard to a CensusTract Geoid"),
             )),
-            (Some(Geoid::CensusTract(_, _, _)), Some(GT::State)) => Err(String::from(
-                "cannot append a 'State' wildcard to a CensusTract Geoid",
+            (Some(Geoid::BlockGroup(_, _, _, _)), Some(GT::State)) => Err(AcsError::InvalidQuery(
+                String::from("cannot append a 'State' wildcard to a BlockGroup Geoid"),
             )),
-            (Some(Geoid::CensusTract(_, _, _)), Some(GT::CountySubdivision)) => Err(String::from(
-                "cannot append a 'CountySubdivision' wildcard to a CensusTract Geoid",
-            )),
-            (Some(Geoid::CensusTract(_, _, _)), Some(GT::Place)) => Err(String::from(
-                "cannot append a 'Place' wildcard to a CensusTract Geoid",
-            )),
-            (Some(Geoid::BlockGroup(_, _, _, _)), Some(GT::State)) => Err(String::from(
-                "cannot append a 'State' wildcard to a BlockGroup Geoid",
-            )),
-            (Some(Geoid::BlockGroup(_, _, _, _)), Some(GT::CountySubdivision)) => Err(
-                String::from("cannot append a 'CountySubdivision' wildcard to a BlockGroup Geoid"),
-            ),
-            (Some(Geoid::BlockGroup(_, _, _, _)), Some(GT::Place)) => Err(String::from(
-                "cannot append a 'Place' wildcard to a BlockGroup Geoid",
+            (Some(Geoid::BlockGroup(_, _, _, _)), Some(GT::CountySubdivision)) => {
+                Err(AcsError::InvalidQuery(String::from(
+                    "cannot append a 'CountySubdivision' wildcard to a BlockGroup Geoid",
+                )))
+            }
+            (Some(Geoid::BlockGroup(_, _, _, _)), Some(GT::Place)) => Err(AcsError::InvalidQuery(
+                String::from("cannot append a 'Place' wildcard to a BlockGroup Geoid"),
             )),
 
             // ~~ wildcard-only queries for different GEOID levels ~~
@@ -419,19 +433,19 @@ impl AcsGeoidQuery {
         let geoid_type = self.get_geoid_type();
         let f: DeserializeGeoidFn = Rc::new(move |vals| {
             let strings = as_strings(&vals)?;
-            geoid_type.geoid_from_slice_of_strings(&strings)
+            Ok(geoid_type.geoid_from_slice_of_strings(&strings)?)
         });
         f
     }
 }
 
 /// helper function to convert a vec of JSON values to their expected String values.
-fn as_strings(arr: &[serde_json::Value]) -> Result<Vec<String>, String> {
+fn as_strings(arr: &[serde_json::Value]) -> Result<Vec<String>, AcsError> {
     arr.iter()
         .map(|v| {
             v.as_str()
-                .ok_or_else(|| format!("raw geoid value should be string, found {v}"))
+                .ok_or_else(|| AcsError::RawGeoidNotString { value: v.clone() })
                 .map(String::from)
         })
-        .collect::<Result<Vec<_>, String>>()
+        .collect::<Result<Vec<_>, AcsError>>()
 }

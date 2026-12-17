@@ -1,3 +1,4 @@
+use crate::error::AcsError;
 use crate::model::{AcsApiQueryParams, AcsValue, DeserializeGeoidFn};
 use bamcensus_core::model::identifier::Geoid;
 use bamcensus_core::ops::http::{RetryClient, TransientError};
@@ -13,11 +14,13 @@ const MAX_CONCURRENT_REQUESTS: usize = 8;
 pub async fn batch_run(
     client: &RetryClient,
     queries: &[AcsApiQueryParams],
-) -> Result<Vec<(Geoid, Vec<AcsValue>)>, String> {
+) -> Result<Vec<(Geoid, Vec<AcsValue>)>, AcsError> {
     let pb_builder = kdam::BarBuilder::default()
         .total(queries.len())
         .desc("ACS API calls");
-    let pb = Arc::new(Mutex::new(pb_builder.build()?));
+    let pb = Arc::new(Mutex::new(
+        pb_builder.build().map_err(AcsError::ProgressBar)?,
+    ));
 
     let response = queries.iter().map(|params| {
         let pb = pb.clone();
@@ -26,12 +29,12 @@ pub async fn batch_run(
             let res = run(client, params).await;
 
             // update progress bar
-            let mut pb_update = pb
-                .lock()
-                .map_err(|e| format!("failure aquiring progress bar mutex lock: {e}"))?;
+            let mut pb_update = pb.lock().map_err(|e| {
+                AcsError::ProgressBar(format!("failure aquiring progress bar mutex lock: {e}"))
+            })?;
             pb_update
                 .update(1)
-                .map_err(|e| format!("failure on pb update: {e}"))?;
+                .map_err(|e| AcsError::ProgressBar(format!("failure on pb update: {e}")))?;
 
             pb_update.set_description(&desc);
 
@@ -59,39 +62,51 @@ pub async fn batch_run(
 pub async fn run(
     client: &RetryClient,
     query: &AcsApiQueryParams,
-) -> Result<Vec<(Geoid, Vec<AcsValue>)>, String> {
+) -> Result<Vec<(Geoid, Vec<AcsValue>)>, AcsError> {
     let url = query.build_url()?;
 
     let json = client
         .retry_transient(|| async {
-            let response =
-                client.inner().get(&url).send().await.map_err(|e| {
-                    TransientError::Transient(format!("failure calling {url}: {e}"))
-                })?;
+            let response = client.inner().get(&url).send().await.map_err(|source| {
+                TransientError::Transient(AcsError::HttpMiddleware {
+                    url: url.clone(),
+                    source,
+                })
+            })?;
             let status_code = response.status();
             if status_code == StatusCode::TOO_MANY_REQUESTS
                 || status_code == StatusCode::REQUEST_TIMEOUT
                 || status_code.is_server_error()
             {
-                return Err(TransientError::Transient(format!(
-                    "API request failed with error code {status_code}"
-                )));
+                return Err(TransientError::Transient(AcsError::HttpStatus {
+                    url: url.clone(),
+                    status: status_code.as_u16(),
+                }));
             }
             match response.error_for_status() {
-                Err(e) => Err(TransientError::Permanent(format!(
-                    "API request failed with error code {status_code}. error: {e}"
-                ))),
-                Ok(r) if r.status() == StatusCode::NO_CONTENT => Err(TransientError::Permanent(
-                    format!("requested URL {url} has no content"),
-                )),
-                Ok(res) => res.json::<serde_json::Value>().await.map_err(|e| {
-                    let msg = format!("failure parsing JSON for response from {url}: {e}");
-                    if e.is_decode() {
-                        TransientError::Permanent(msg)
-                    } else {
-                        TransientError::Transient(msg)
-                    }
-                }),
+                Err(source) => Err(TransientError::Permanent(AcsError::Http {
+                    url: url.clone(),
+                    source,
+                })),
+                Ok(r) if r.status() == StatusCode::NO_CONTENT => {
+                    Err(TransientError::Permanent(AcsError::NoContent {
+                        url: url.clone(),
+                    }))
+                }
+                Ok(res) => {
+                    let bytes = res.bytes().await.map_err(|source| {
+                        TransientError::Transient(AcsError::Http {
+                            url: url.clone(),
+                            source,
+                        })
+                    })?;
+                    serde_json::from_slice::<serde_json::Value>(&bytes).map_err(|source| {
+                        TransientError::Permanent(AcsError::JsonParse {
+                            url: url.clone(),
+                            source,
+                        })
+                    })
+                }
             }
         })
         .await?;
@@ -104,16 +119,19 @@ pub async fn run(
 
     let result = json
         .as_array()
-        .ok_or_else(|| String::from("JSON response root must be array"))?
+        .ok_or(AcsError::ResponseNotArray)?
         .iter()
         .skip(1) // skip the header!
         .map(move |row| deserialize(row, &query.get_query, n_for_cols, deserialize_fn.clone()))
-        .collect::<Result<Vec<_>, String>>()?;
+        .collect::<Result<Vec<_>, AcsError>>()?;
 
     Ok(result)
 }
 
-fn validate_header(query: &AcsApiQueryParams, response: &serde_json::Value) -> Result<(), String> {
+fn validate_header(
+    query: &AcsApiQueryParams,
+    response: &serde_json::Value,
+) -> Result<(), AcsError> {
     let expected = query.column_names();
 
     let header_json_opt = response
@@ -121,23 +139,24 @@ fn validate_header(query: &AcsApiQueryParams, response: &serde_json::Value) -> R
         .and_then(|outer| outer.first())
         .and_then(|header| header.as_array());
     let header = match header_json_opt {
-        None => Err(String::from("malformed ACS header")),
+        None => Err(AcsError::MalformedHeader),
         Some(h) => h
             .iter()
             .map(|v| {
                 v.as_str()
-                    .ok_or(format!("contents of header not a string: {v}"))
+                    .ok_or_else(|| AcsError::HeaderValueNotString { value: v.clone() })
             })
-            .collect::<Result<Vec<_>, String>>(),
+            .collect::<Result<Vec<_>, AcsError>>(),
     }?;
 
     for (exp, found) in expected.iter().zip(&header) {
         if exp != found {
             let exp_str = expected.iter().join(",");
             let fnd_str = header.iter().join(",");
-            return Err(format!(
-                "expected headers did not match found\nexpected: {exp_str}\nfound: {fnd_str}"
-            ));
+            return Err(AcsError::HeaderMismatch {
+                expected: exp_str,
+                found: fnd_str,
+            });
         }
     }
 
@@ -198,18 +217,17 @@ pub fn deserialize(
     get_cols: &[String],
     n_for_cols: usize,
     deserialize_fn: DeserializeGeoidFn,
-) -> Result<(Geoid, Vec<AcsValue>), String> {
+) -> Result<(Geoid, Vec<AcsValue>), AcsError> {
     let n_get_cols = get_cols.len();
     let values = row
         .as_array()
-        .ok_or_else(|| format!("row should be an array, found: {row}"))?;
+        .ok_or_else(|| AcsError::RowNotArray { row: row.clone() })?;
     let expected_len = n_get_cols + n_for_cols;
     if values.len() < expected_len {
-        return Err(format!(
-            "row should have length {}, found {}",
-            expected_len,
-            values.len()
-        ));
+        return Err(AcsError::RowTooShort {
+            expected: expected_len,
+            found: values.len(),
+        });
     }
 
     // grab geoid from row
@@ -228,4 +246,105 @@ pub fn deserialize(
         acs_values.push(row);
     }
     Ok((geoid, acs_values))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{AcsGeoidQuery, AcsType};
+    use bamcensus_core::model::identifier::GeoidType;
+    use bamcensus_core::ops::http::{ExponentialBackoff, RetryConfig};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::TcpListener;
+
+    fn test_query(base_url: String) -> Result<AcsApiQueryParams, AcsError> {
+        let for_query = AcsGeoidQuery::new(None, Some(GeoidType::State))?;
+        Ok(AcsApiQueryParams::new(
+            Some(base_url),
+            2022,
+            AcsType::FiveYear,
+            vec![String::from("NAME"), String::from("B01001_001E")],
+            for_query,
+            None,
+        ))
+    }
+
+    async fn spawn_mock_server(
+        response: &'static str,
+        max_accepts: usize,
+    ) -> Result<(String, Arc<AtomicUsize>, tokio::task::JoinHandle<()>), std::io::Error> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("http://{}", listener.local_addr()?);
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let server_attempts = attempts.clone();
+        let handle = tokio::spawn(async move {
+            for _ in 0..max_accepts {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                server_attempts.fetch_add(1, Ordering::SeqCst);
+                let mut reader = BufReader::new(&mut socket);
+                let mut line = String::new();
+                loop {
+                    line.clear();
+                    match reader.read_line(&mut line).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) if line == "\r\n" => break,
+                        Ok(_) => {}
+                    }
+                }
+                let _ = socket.write_all(response.as_bytes()).await;
+                let _ = socket.shutdown().await;
+            }
+        });
+        Ok((url, attempts, handle))
+    }
+
+    #[tokio::test]
+    async fn interrupted_body_is_retried_and_returns_http_error(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let (url, attempts, server) = spawn_mock_server(
+            "HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n[",
+            2,
+        )
+        .await?;
+        let client = RetryClient::new(RetryConfig::Custom {
+            builder: ExponentialBackoff::builder()
+                .retry_bounds(Duration::from_millis(1), Duration::from_millis(5)),
+            max_retries: 1,
+        });
+        let query = test_query(url)?;
+
+        let result = run(&client, &query).await;
+        server.await?;
+
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        assert!(matches!(result, Err(AcsError::Http { .. })));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn invalid_json_is_not_retried_and_returns_json_parse_error(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let (url, attempts, server) = spawn_mock_server(
+            "HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\nnot json",
+            1,
+        )
+        .await?;
+        let client = RetryClient::new(RetryConfig::Custom {
+            builder: ExponentialBackoff::builder()
+                .retry_bounds(Duration::from_millis(1), Duration::from_millis(5)),
+            max_retries: 2,
+        });
+        let query = test_query(url)?;
+
+        let result = run(&client, &query).await;
+        server.await?;
+
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        assert!(matches!(result, Err(AcsError::JsonParse { .. })));
+        Ok(())
+    }
 }

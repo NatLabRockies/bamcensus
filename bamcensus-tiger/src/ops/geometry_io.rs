@@ -1,3 +1,4 @@
+use crate::error::TigerError;
 use bamcensus_core::model::spatial::RegionFilter;
 use geo_types::{Geometry, GeometryCollection};
 use geojson::GeoJson;
@@ -7,7 +8,7 @@ use wkt::TryFromWkt;
 /// Read a polygonal region from inline WKT or GeoJSON, or a WKT, GeoJSON, or
 /// shapefile path. Coordinates must already be longitude/latitude in EPSG:4269
 /// or EPSG:4326; files are not reprojected.
-pub fn parse_geometry_input(input: &str) -> Result<Geometry<f64>, String> {
+pub fn parse_geometry_input(input: &str) -> Result<Geometry<f64>, TigerError> {
     let input = input.trim();
     let geometry = if input.starts_with('{') {
         parse_geojson(input)?
@@ -20,56 +21,76 @@ pub fn parse_geometry_input(input: &str) -> Result<Geometry<f64>, String> {
             .is_some_and(|(prefix, _)| !prefix.contains(['/', '\\']))
             || input.to_ascii_uppercase().ends_with(" EMPTY"))
     {
-        Geometry::try_from_wkt_str(input).map_err(|e| format!("invalid WKT geometry: {e}"))?
+        Geometry::try_from_wkt_str(input).map_err(|e| TigerError::WktParse {
+            context: "invalid WKT geometry".to_string(),
+            message: e.to_string(),
+        })?
     } else {
         let path = Path::new(input);
         let extension = path.extension().and_then(|s| s.to_str()).unwrap_or("");
         match extension.to_ascii_lowercase().as_str() {
             "shp" => {
-                let mut reader = shapefile::ShapeReader::from_path(path)
-                    .map_err(|e| format!("cannot open shapefile {}: {e}", path.display()))?;
+                let mut reader = shapefile::ShapeReader::from_path(path).map_err(|source| {
+                    TigerError::Shapefile {
+                        context: format!("cannot open shapefile {}", path.display()),
+                        source,
+                    }
+                })?;
                 let geometries = reader
                     .iter_shapes()
                     .map(|shape| {
-                        let shape = shape.map_err(|e| format!("cannot read shapefile: {e}"))?;
-                        Geometry::try_from(shape)
-                            .map_err(|e| format!("cannot convert shapefile geometry: {e}"))
+                        let shape = shape.map_err(|source| TigerError::Shapefile {
+                            context: "cannot read shapefile".to_string(),
+                            source,
+                        })?;
+                        Geometry::try_from(shape).map_err(|source| TigerError::Shapefile {
+                            context: "cannot convert shapefile geometry".to_string(),
+                            source,
+                        })
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 Geometry::GeometryCollection(GeometryCollection(geometries))
             }
             "wkt" => {
-                let content = fs::read_to_string(path)
-                    .map_err(|e| format!("cannot read WKT file {}: {e}", path.display()))?;
-                Geometry::try_from_wkt_str(&content)
-                    .map_err(|e| format!("invalid WKT geometry in {}: {e}", path.display()))?
+                let content = fs::read_to_string(path).map_err(|source| TigerError::Io {
+                    context: format!("cannot read WKT file {}", path.display()),
+                    source,
+                })?;
+                Geometry::try_from_wkt_str(&content).map_err(|e| TigerError::WktParse {
+                    context: format!("invalid WKT geometry in {}", path.display()),
+                    message: e.to_string(),
+                })?
             }
             "geojson" | "json" => {
-                let content = fs::read_to_string(path)
-                    .map_err(|e| format!("cannot read GeoJSON file {}: {e}", path.display()))?;
+                let content = fs::read_to_string(path).map_err(|source| TigerError::Io {
+                    context: format!("cannot read GeoJSON file {}", path.display()),
+                    source,
+                })?;
                 parse_geojson(&content)?
             }
             _ => {
-                return Err(format!(
-                    "expected WKT, GeoJSON, or a .wkt, .geojson, .json, or .shp path: {input}"
-                ))
+                return Err(TigerError::InvalidGeometryInput {
+                    input: input.to_string(),
+                })
             }
         }
     };
-    RegionFilter::normalize_geometry(geometry)
+    Ok(RegionFilter::normalize_geometry(geometry)?)
 }
 
-fn parse_geojson(input: &str) -> Result<Geometry<f64>, String> {
+fn parse_geojson(input: &str) -> Result<Geometry<f64>, TigerError> {
     let geojson = input
         .parse::<GeoJson>()
-        .map_err(|e| format!("invalid GeoJSON: {e}"))?;
+        .map_err(|e| TigerError::GeoJsonParse(Box::new(e)))?;
     let convert = |geometry: geojson::Geometry| {
-        Geometry::try_from(geometry).map_err(|e| format!("invalid GeoJSON geometry: {e}"))
+        Geometry::try_from(geometry).map_err(|e| TigerError::GeoJsonGeometry {
+            message: e.to_string(),
+        })
     };
     let feature_geometry = |feature: geojson::Feature| {
         feature
             .geometry
-            .ok_or_else(|| "GeoJSON feature has no geometry".to_string())
+            .ok_or(TigerError::GeoJsonMissingGeometry)
             .and_then(convert)
     };
     match geojson {

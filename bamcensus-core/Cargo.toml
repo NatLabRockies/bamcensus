@@ -21,5 +21,9 @@ reqwest-retry = { workspace = true }
 schemars = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+thiserror = { workspace = true }
 tokio = { workspace = true }
+
+[lints]
+workspace = true
 

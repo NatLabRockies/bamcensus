@@ -1,10 +1,12 @@
 use super::lodes_tiger;
 use super::region_args::RegionCliArgs;
+use crate::error::BamcensusError;
 use crate::model::lodes_tiger_output_row::LodesTigerOutputRow;
 use bamcensus_core::model::identifier::GeoidType;
 use bamcensus_lehd::model::{
     FallbackPolicy, LodesDataset, LodesEdition, LodesJobType, WacSegment, WorkplaceSegment,
 };
+use bamcensus_lehd::LehdError;
 use clap::{Args, Parser, Subcommand};
 use std::str::FromStr;
 
@@ -57,27 +59,28 @@ pub struct LodesTigerWacApi {
     pub fallback: FallbackPolicy,
 }
 
-fn parse_fallback_policy(s: &str) -> Result<FallbackPolicy, String> {
+fn parse_fallback_policy(s: &str) -> Result<FallbackPolicy, LehdError> {
     FallbackPolicy::from_str(s)
 }
 
 impl LodesTigerCli {
-    pub async fn run(&self) {
+    pub async fn run(&self) -> Result<(), BamcensusError> {
         match &self.dataset {
             LodesTigerDatasetCli::Wac(wac) => run_wac(wac).await,
-            LodesTigerDatasetCli::Od => todo!(),
-            LodesTigerDatasetCli::Rac => todo!(),
+            LodesTigerDatasetCli::Od => Err(BamcensusError::UnsupportedQuery(
+                "LODES OD CLI subcommand is not yet implemented".to_string(),
+            )),
+            LodesTigerDatasetCli::Rac => Err(BamcensusError::UnsupportedQuery(
+                "LODES RAC CLI subcommand is not yet implemented".to_string(),
+            )),
         }
     }
 }
 
-async fn run_wac(args: &LodesTigerWacApi) {
+async fn run_wac(args: &LodesTigerWacApi) -> Result<(), BamcensusError> {
     let wildcard = args.output_resolution;
     let region_resolution = wildcard.or(Some(GeoidType::Block));
-    let region = args
-        .region
-        .to_region_filter(region_resolution, true)
-        .unwrap();
+    let region = args.region.to_region_filter(region_resolution, true)?;
     let dataset = LodesDataset::WAC {
         edition: args.edition,
         job_type: args.jobtype,
@@ -88,12 +91,10 @@ async fn run_wac(args: &LodesTigerWacApi) {
         .wac_segments
         .split(',')
         .map(WacSegment::try_from)
-        .collect::<Result<Vec<_>, _>>()
-        .unwrap();
+        .collect::<Result<Vec<_>, _>>()?;
 
-    let res = lodes_tiger::run_region(&region, &wildcard, &wac_segments, &dataset, args.fallback)
-        .await
-        .unwrap();
+    let res =
+        lodes_tiger::run_region(&region, &wildcard, &wac_segments, &dataset, args.fallback).await?;
     println!(
         "found {} responses, {} errors",
         res.join_dataset.len(),
@@ -113,33 +114,58 @@ async fn run_wac(args: &LodesTigerWacApi) {
         }
     }
     let filename = dataset.output_filename(&wildcard);
-    match std::fs::remove_file(format!("{filename}.metadata.json")) {
+    let metadata_path = format!("{filename}.metadata.json");
+    match std::fs::remove_file(&metadata_path) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => panic!("failure removing previous LODES metadata: {error}"),
+        Err(source) => {
+            return Err(BamcensusError::Io {
+                context: format!("failure removing previous LODES metadata {metadata_path}"),
+                source,
+            })
+        }
     }
-    let mut writer = csv::WriterBuilder::new().from_path(&filename).unwrap();
+    let mut writer = csv::WriterBuilder::new()
+        .from_path(&filename)
+        .map_err(|source| BamcensusError::Csv {
+            context: format!("cannot open output CSV {filename}"),
+            source,
+        })?;
     for row in res.join_dataset {
         let out_row = LodesTigerOutputRow::from(row);
-        writer.serialize(out_row).unwrap();
+        writer
+            .serialize(out_row)
+            .map_err(|source| BamcensusError::Csv {
+                context: format!("cannot write row to {filename}"),
+                source,
+            })?;
     }
-    writer.flush().unwrap();
-    write_metadata(&filename, dataset.year(), &res.selected_years).unwrap();
+    writer.flush().map_err(|source| BamcensusError::Io {
+        context: format!("cannot flush output CSV {filename}"),
+        source,
+    })?;
+    write_metadata(&filename, dataset.year(), &res.selected_years)?;
+    Ok(())
 }
 
 fn write_metadata(
     filename: &str,
     requested_year: u64,
     selected_years: &std::collections::BTreeMap<String, u64>,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<(), BamcensusError> {
     let metadata = serde_json::json!({
         "requested_year": requested_year,
         "selected_years": selected_years,
     });
-    std::fs::write(
-        format!("{filename}.metadata.json"),
-        serde_json::to_string_pretty(&metadata)?,
-    )?;
+    let metadata_path = format!("{filename}.metadata.json");
+    let json = serde_json::to_string_pretty(&metadata).map_err(|source| BamcensusError::Json {
+        context: format!("cannot serialize metadata for {filename}"),
+        source,
+    })?;
+    std::fs::write(&metadata_path, json).map_err(|source| BamcensusError::Io {
+        context: format!("cannot write metadata file {metadata_path}"),
+        source,
+    })?;
     Ok(())
 }
 

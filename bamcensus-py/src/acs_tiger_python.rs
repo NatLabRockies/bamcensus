@@ -1,3 +1,4 @@
+use crate::error::bamcensus_err_to_py;
 use crate::py_args::{
     get_opt_string, get_opt_string_deserializable, get_output_resolution, get_raw_comma_separated,
     get_region_filter,
@@ -8,7 +9,10 @@ use itertools::Itertools;
 use pyo3::types::PyDict;
 use pyo3::types::PyList;
 use pyo3::types::PyNone;
-use pyo3::{exceptions::PyException, prelude::*};
+use pyo3::{
+    exceptions::{PyRuntimeError, PyValueError},
+    prelude::*,
+};
 use wkt::ToWkt;
 
 #[pyfunction]
@@ -41,7 +45,7 @@ pub fn run_acs_tiger_python<'a>(
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| {
-                    PyException::new_err(
+                    PyValueError::new_err(
                         "missing ACS API token: pass acs_token=... or set CENSUS_API_TOKEN",
                     )
                 })?,
@@ -52,7 +56,7 @@ pub fn run_acs_tiger_python<'a>(
         .enable_all()
         .build()
         .map_err(|e| {
-            PyException::new_err(format!("failure creating async rust tokio runtime: {e}"))
+            PyRuntimeError::new_err(format!("failure creating async rust tokio runtime: {e}"))
         })?;
 
     let params = AcsRegionQueryParams {
@@ -67,15 +71,15 @@ pub fn run_acs_tiger_python<'a>(
 
     let result = runtime
         .block_on(acs_tiger::run_region(&params))
-        .map_err(|e| PyException::new_err(format!("failure running ACS + TIGER workflow: {e}")))?;
+        .map_err(bamcensus_err_to_py)?;
 
     if !result.tiger_errors.is_empty() {
         let msg = result.tiger_errors.iter().join(",");
-        return Err(PyException::new_err(format!("tiger errors: {msg}")));
+        return Err(PyRuntimeError::new_err(format!("tiger errors: {msg}")));
     }
     if !result.join_errors.is_empty() {
         let msg = result.join_errors.iter().join(",");
-        return Err(PyException::new_err(format!("join errors: {msg}")));
+        return Err(PyRuntimeError::new_err(format!("join errors: {msg}")));
     }
 
     let vals = result
@@ -93,7 +97,7 @@ pub fn run_acs_tiger_python<'a>(
                 serde_json::Value::Number(n) => match (n.as_f64(), n.as_i64()) {
                     (None, Some(i)) => dict.set_item("value", i),
                     (Some(f), None) => dict.set_item("value", f),
-                    _ => Err(PyException::new_err(format!(
+                    _ => Err(PyValueError::new_err(format!(
                         "cannot convert JSON Number to Python representation: {n}"
                     ))),
                 },

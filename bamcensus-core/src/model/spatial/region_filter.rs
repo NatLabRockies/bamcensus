@@ -1,4 +1,5 @@
 use super::SpatialPredicate;
+use crate::error::SpatialError;
 use crate::model::identifier::{Geoid, StateCode};
 use geo_types::{Geometry, MultiPolygon, Polygon, Rect};
 use serde::{Deserialize, Serialize};
@@ -27,7 +28,7 @@ impl RegionFilter {
     }
 
     /// Create a polygonal region filter from a longitude/latitude bounding box (`Rect<f64>`).
-    pub fn from_rect(rect: Rect<f64>, predicate: SpatialPredicate) -> Result<Self, String> {
+    pub fn from_rect(rect: Rect<f64>, predicate: SpatialPredicate) -> Result<Self, SpatialError> {
         let min = rect.min();
         let max = rect.max();
         if !min.x.is_finite()
@@ -37,7 +38,7 @@ impl RegionFilter {
             || min.x >= max.x
             || min.y >= max.y
         {
-            return Err("query bounding box must have finite min < max coordinates".to_string());
+            return Err(SpatialError::InvalidBoundingBox);
         }
         Self::new_geometry(Geometry::Polygon(rect.to_polygon()), predicate)
     }
@@ -49,7 +50,7 @@ impl RegionFilter {
     pub fn new_geometry(
         geometry: Geometry<f64>,
         predicate: SpatialPredicate,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, SpatialError> {
         predicate.validate()?;
         let geometry = Self::normalize_geometry(geometry)?;
         Ok(Self::Geometry {
@@ -60,7 +61,7 @@ impl RegionFilter {
 
     /// Normalize polygonal geometry collections to a multipolygon and validate
     /// longitude/latitude coordinates.
-    pub fn normalize_geometry(geometry: Geometry<f64>) -> Result<Geometry<f64>, String> {
+    pub fn normalize_geometry(geometry: Geometry<f64>) -> Result<Geometry<f64>, SpatialError> {
         let geometry = match geometry {
             Geometry::GeometryCollection(collection) => Geometry::MultiPolygon(
                 Self::normalize_polygonal_geometry(Geometry::GeometryCollection(collection))?,
@@ -77,11 +78,11 @@ impl RegionFilter {
     /// non-empty [`MultiPolygon`].
     pub fn normalize_polygonal_geometry(
         geometry: Geometry<f64>,
-    ) -> Result<MultiPolygon<f64>, String> {
+    ) -> Result<MultiPolygon<f64>, SpatialError> {
         let mut polygons = Vec::new();
         collect_polygons(geometry, &mut polygons)?;
         if polygons.is_empty() {
-            return Err("query geometry must not be empty".to_string());
+            return Err(SpatialError::EmptyGeometry);
         }
         for polygon in &polygons {
             validate_polygon(polygon)?;
@@ -92,7 +93,7 @@ impl RegionFilter {
     /// Validate the predicate and polygonal longitude/latitude coordinates.
     ///
     /// This checks neither CRS metadata nor polygon topology.
-    pub fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> Result<(), SpatialError> {
         match self {
             Self::Geoids(_) => Ok(()),
             Self::Geometry {
@@ -109,7 +110,7 @@ impl RegionFilter {
 fn collect_polygons(
     geometry: Geometry<f64>,
     polygons: &mut Vec<Polygon<f64>>,
-) -> Result<(), String> {
+) -> Result<(), SpatialError> {
     match geometry {
         Geometry::Polygon(polygon) => polygons.push(polygon),
         Geometry::MultiPolygon(multi) => polygons.extend(multi.0),
@@ -118,12 +119,12 @@ fn collect_polygons(
                 collect_polygons(geometry, polygons)?;
             }
         }
-        _ => return Err("query geometry must contain only polygons or multipolygons".to_string()),
+        _ => return Err(SpatialError::NonPolygonalCollection),
     }
     Ok(())
 }
 
-fn validate_geometry(geometry: &Geometry<f64>) -> Result<(), String> {
+fn validate_geometry(geometry: &Geometry<f64>) -> Result<(), SpatialError> {
     match geometry {
         Geometry::Polygon(polygon) => validate_polygon(polygon),
         Geometry::MultiPolygon(multi) if !multi.0.is_empty() => {
@@ -132,14 +133,14 @@ fn validate_geometry(geometry: &Geometry<f64>) -> Result<(), String> {
             }
             Ok(())
         }
-        Geometry::MultiPolygon(_) => Err("query geometry must not be empty".to_string()),
-        _ => Err("query geometry must be a polygon or multipolygon".to_string()),
+        Geometry::MultiPolygon(_) => Err(SpatialError::EmptyGeometry),
+        _ => Err(SpatialError::NonPolygonalGeometry),
     }
 }
 
-fn validate_polygon(polygon: &Polygon<f64>) -> Result<(), String> {
+fn validate_polygon(polygon: &Polygon<f64>) -> Result<(), SpatialError> {
     if polygon.exterior().0.is_empty() {
-        return Err("query polygon must not be empty".to_string());
+        return Err(SpatialError::EmptyPolygon);
     }
     for ring in std::iter::once(polygon.exterior()).chain(polygon.interiors()) {
         for coordinate in &ring.0 {
@@ -148,10 +149,7 @@ fn validate_polygon(polygon: &Polygon<f64>) -> Result<(), String> {
                 || !(-180.0..=180.0).contains(&coordinate.x)
                 || !(-90.0..=90.0).contains(&coordinate.y)
             {
-                return Err(
-                    "query geometry must use finite longitude/latitude coordinates in EPSG:4269 or EPSG:4326"
-                        .to_string(),
-                );
+                return Err(SpatialError::InvalidCoordinates);
             }
         }
     }

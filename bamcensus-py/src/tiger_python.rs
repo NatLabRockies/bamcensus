@@ -1,3 +1,4 @@
+use crate::error::tiger_err_to_py;
 use crate::py_args::parse_spatial_predicate;
 use bamcensus_core::model::identifier::{GeoidType, HasGeoidString};
 use bamcensus_core::ops::http::RetryClient;
@@ -5,7 +6,10 @@ use bamcensus_tiger::model::TigerResourceBuilder;
 use bamcensus_tiger::ops::geometry_io::parse_geometry_input;
 use bamcensus_tiger::ops::spatial_resolver;
 use pyo3::types::{PyDict, PyList};
-use pyo3::{exceptions::PyException, prelude::*};
+use pyo3::{
+    exceptions::{PyRuntimeError, PyValueError},
+    prelude::*,
+};
 use wkt::ToWkt;
 
 #[pyfunction]
@@ -26,20 +30,20 @@ pub fn resolve_geoids_python<'a>(
             ))
         })
         .map_err(|e| {
-            PyException::new_err(format!(
+            PyValueError::new_err(format!(
                 "failure decoding 'output_resolution' argument from '{output_resolution}': {e}"
             ))
         })?;
     let predicate = parse_spatial_predicate(Some(spatial_predicate), min_overlap)
-        .map_err(PyException::new_err)?;
-    let geometry = parse_geometry_input(polygon).map_err(PyException::new_err)?;
-    let builder = TigerResourceBuilder::new(year).map_err(PyException::new_err)?;
+        .map_err(PyValueError::new_err)?;
+    let geometry = parse_geometry_input(polygon).map_err(tiger_err_to_py)?;
+    let builder = TigerResourceBuilder::new(year).map_err(tiger_err_to_py)?;
 
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|e| {
-            PyException::new_err(format!("failure creating async rust tokio runtime: {e}"))
+            PyRuntimeError::new_err(format!("failure creating async rust tokio runtime: {e}"))
         })?;
 
     let client = RetryClient::default();
@@ -52,7 +56,7 @@ pub fn resolve_geoids_python<'a>(
             predicate,
             None,
         ))
-        .map_err(|e| PyException::new_err(format!("failure resolving polygon to GEOIDs: {e}")))?;
+        .map_err(tiger_err_to_py)?;
 
     if include_geometry {
         let rows = resolved

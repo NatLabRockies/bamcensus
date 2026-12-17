@@ -35,6 +35,7 @@ log = { workspace = true }
 schemars = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+thiserror = { workspace = true }
 tokio = { workspace = true }
 wkt = { workspace = true }
 
@@ -43,3 +44,6 @@ shapefile = { workspace = true }
 tempfile = { workspace = true }
 tokio-test = { workspace = true }
 zip = { workspace = true }
+
+[lints]
+workspace = true

@@ -24,3 +24,6 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
 wkt = { workspace = true }
+
+[lints]
+workspace = true

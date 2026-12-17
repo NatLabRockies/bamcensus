@@ -1,3 +1,4 @@
+use crate::error::GeoidError;
 use crate::model::identifier::{fips::State, has_geoid_string::HasGeoidString, Geoid};
 use serde::{Deserialize, Serialize};
 
@@ -59,7 +60,7 @@ pub enum StateCode {
 }
 
 impl TryFrom<State> for StateCode {
-    type Error = String;
+    type Error = GeoidError;
 
     fn try_from(value: State) -> Result<Self, Self::Error> {
         match value {
@@ -114,13 +115,15 @@ impl TryFrom<State> for StateCode {
             State(54) => Ok(StateCode::WestVirginia),
             State(55) => Ok(StateCode::Wisconsin),
             State(56) => Ok(StateCode::Wyoming),
-            _ => Err(format!("unknown FIPS state code {}", value.geoid_string())),
+            _ => Err(GeoidError::UnknownStateFips {
+                code: value.geoid_string(),
+            }),
         }
     }
 }
 
 impl TryFrom<Geoid> for StateCode {
-    type Error = String;
+    type Error = GeoidError;
 
     fn try_from(value: Geoid) -> Result<Self, Self::Error> {
         value.state_fips().try_into()

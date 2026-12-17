@@ -1,3 +1,4 @@
+use crate::error::BamcensusError;
 use bamcensus_core::model::identifier::{Geoid, GeoidType, StateCode};
 use bamcensus_core::model::spatial::{RegionFilter, SpatialPredicate};
 use bamcensus_tiger::ops::geometry_io::parse_geometry_input;
@@ -21,7 +22,7 @@ pub struct RegionCliArgs {
 }
 
 impl RegionCliArgs {
-    pub fn parse_predicate(&self) -> Result<SpatialPredicate, String> {
+    pub fn parse_predicate(&self) -> Result<SpatialPredicate, BamcensusError> {
         let raw = self.spatial_predicate.trim();
         let is_bare_area_overlap = matches!(raw, "area_overlap" | "area-overlap");
         let is_prefixed_area_overlap =
@@ -33,51 +34,55 @@ impl RegionCliArgs {
                 predicate.validate()?;
                 return Ok(predicate);
             } else if is_prefixed_area_overlap {
-                return Err(
+                return Err(BamcensusError::InvalidCliArgs(
                     "specify overlap threshold via either --spatial-predicate area-overlap:<fraction> or --min-overlap <fraction>, not both"
                         .to_string(),
-                );
-            } else {
-                return Err(format!(
-                    "--min-overlap can only be used with --spatial-predicate area-overlap (found '{raw}')"
                 ));
+            } else {
+                return Err(BamcensusError::InvalidCliArgs(format!(
+                    "--min-overlap can only be used with --spatial-predicate area-overlap (found '{raw}')"
+                )));
             }
         }
 
         if is_bare_area_overlap {
-            return Err(
+            return Err(BamcensusError::InvalidCliArgs(
                 "area-overlap predicate requires a threshold via --spatial-predicate area-overlap:<fraction> or --min-overlap <fraction>"
                     .to_string(),
-            );
+            ));
         }
 
-        SpatialPredicate::from_str(raw)
+        Ok(SpatialPredicate::from_str(raw)?)
     }
 
     pub fn to_region_filter(
         &self,
         output_resolution: Option<GeoidType>,
         allow_default_all_states: bool,
-    ) -> Result<RegionFilter, String> {
+    ) -> Result<RegionFilter, BamcensusError> {
         if self.geoids.is_some() && self.polygon.is_some() {
-            return Err("cannot specify both --geoids and --polygon".to_string());
+            return Err(BamcensusError::InvalidCliArgs(
+                "cannot specify both --geoids and --polygon".to_string(),
+            ));
         }
 
         if let Some(polygon_input) = &self.polygon {
             if output_resolution.is_none() {
-                return Err(
+                return Err(BamcensusError::InvalidCliArgs(
                     "--output-resolution is required when querying with --polygon".to_string(),
-                );
+                ));
             }
             let predicate = self.parse_predicate()?;
             let geometry = parse_geometry_input(polygon_input)?;
-            return RegionFilter::new_geometry(geometry, predicate);
+            return Ok(RegionFilter::new_geometry(geometry, predicate)?);
         }
 
         if let Some(geoids_str) = &self.geoids {
             let trimmed = geoids_str.trim();
             if trimmed.is_empty() {
-                return Err("--geoids must not be empty".to_string());
+                return Err(BamcensusError::InvalidCliArgs(
+                    "--geoids must not be empty".to_string(),
+                ));
             }
             let geoids = trimmed
                 .split(',')
@@ -89,7 +94,9 @@ impl RegionCliArgs {
         if allow_default_all_states {
             Ok(RegionFilter::Geoids(StateCode::all_state_geoids()))
         } else {
-            Err("either --geoids or --polygon must be provided".to_string())
+            Err(BamcensusError::InvalidCliArgs(
+                "either --geoids or --polygon must be provided".to_string(),
+            ))
         }
     }
 }

@@ -1,9 +1,10 @@
+use crate::error::{geoid_err_to_py, spatial_err_to_py, tiger_err_to_py};
 use bamcensus_core::model::identifier::{Geoid, GeoidType};
 use bamcensus_core::model::spatial::{RegionFilter, SpatialPredicate};
 use bamcensus_tiger::ops::geometry_io::parse_geometry_input;
 use itertools::Itertools;
 use pyo3::types::PyDict;
-use pyo3::{exceptions::PyException, prelude::*};
+use pyo3::{exceptions::PyValueError, prelude::*};
 use serde::de;
 use std::str::FromStr;
 
@@ -13,7 +14,7 @@ pub fn get_opt_string(key: &str, map: Option<&Bound<'_, PyDict>>) -> PyResult<Op
     };
     let item_opt = map
         .get_item(key)
-        .map_err(|e| PyException::new_err(format!("failure retrieving key {key}: {e}")))?;
+        .map_err(|e| PyValueError::new_err(format!("failure retrieving key {key}: {e}")))?;
     let Some(item) = item_opt else {
         return Ok(None);
     };
@@ -22,7 +23,7 @@ pub fn get_opt_string(key: &str, map: Option<&Bound<'_, PyDict>>) -> PyResult<Op
     }
     let string: String = item
         .extract()
-        .map_err(|e| PyException::new_err(format!("value at {key} is not string. error: {e}")))?;
+        .map_err(|e| PyValueError::new_err(format!("value at {key} is not string. error: {e}")))?;
     Ok(Some(string))
 }
 
@@ -32,7 +33,7 @@ pub fn get_opt_f64(key: &str, map: Option<&Bound<'_, PyDict>>) -> PyResult<Optio
     };
     let item_opt = map
         .get_item(key)
-        .map_err(|e| PyException::new_err(format!("failure retrieving key {key}: {e}")))?;
+        .map_err(|e| PyValueError::new_err(format!("failure retrieving key {key}: {e}")))?;
     let Some(item) = item_opt else {
         return Ok(None);
     };
@@ -44,12 +45,12 @@ pub fn get_opt_f64(key: &str, map: Option<&Bound<'_, PyDict>>) -> PyResult<Optio
     }
     let string: String = item
         .extract()
-        .map_err(|e| PyException::new_err(format!("value at {key} is not float. error: {e}")))?;
+        .map_err(|e| PyValueError::new_err(format!("value at {key} is not float. error: {e}")))?;
     string
         .trim()
         .parse::<f64>()
         .map(Some)
-        .map_err(|e| PyException::new_err(format!("invalid float at {key}: {e}")))
+        .map_err(|e| PyValueError::new_err(format!("invalid float at {key}: {e}")))
 }
 
 pub fn get_opt_string_deserializable<T>(
@@ -69,7 +70,7 @@ where
     let t: T = serde_json::from_str(trimmed)
         .or_else(|_| serde_json::from_value(serde_json::Value::String(trimmed.to_string())))
         .map_err(|e| {
-            PyException::new_err(format!(
+            PyValueError::new_err(format!(
                 "failure decoding '{key}' argument from string '{string}': {e}"
             ))
         })?;
@@ -112,7 +113,7 @@ where
         })
         .collect::<Result<Vec<T>, String>>();
     result.map(Some).map_err(|e| {
-        PyException::new_err(format!(
+        PyValueError::new_err(format!(
             "failure decoding '{key}' argument as comma-separated list: {e}"
         ))
     })
@@ -137,7 +138,7 @@ pub fn parse_spatial_predicate(
     if let Some(min_fraction) = min_overlap {
         if is_bare_area_overlap {
             let predicate = SpatialPredicate::AreaOverlap { min_fraction };
-            predicate.validate()?;
+            predicate.validate().map_err(|e| e.to_string())?;
             return Ok(predicate);
         } else if is_prefixed_area_overlap {
             return Err(
@@ -158,7 +159,7 @@ pub fn parse_spatial_predicate(
         );
     }
 
-    SpatialPredicate::from_str(raw)
+    SpatialPredicate::from_str(raw).map_err(|e| e.to_string())
 }
 
 pub fn get_region_filter(map: Option<&Bound<'_, PyDict>>) -> PyResult<RegionFilter> {
@@ -170,7 +171,7 @@ pub fn get_region_filter(map: Option<&Bound<'_, PyDict>>) -> PyResult<RegionFilt
         .filter(|s| !s.is_empty());
 
     if geoids_opt.is_some() && polygon_opt.is_some() {
-        return Err(PyException::new_err(
+        return Err(PyValueError::new_err(
             "cannot specify both 'geoids' and 'polygon'",
         ));
     }
@@ -179,9 +180,9 @@ pub fn get_region_filter(map: Option<&Bound<'_, PyDict>>) -> PyResult<RegionFilt
         let predicate_str = get_opt_string("spatial_predicate", map)?;
         let min_overlap = get_opt_f64("min_overlap", map)?;
         let predicate = parse_spatial_predicate(predicate_str.as_deref(), min_overlap)
-            .map_err(PyException::new_err)?;
-        let geometry = parse_geometry_input(&polygon_input).map_err(PyException::new_err)?;
-        return RegionFilter::new_geometry(geometry, predicate).map_err(PyException::new_err);
+            .map_err(PyValueError::new_err)?;
+        let geometry = parse_geometry_input(&polygon_input).map_err(tiger_err_to_py)?;
+        return RegionFilter::new_geometry(geometry, predicate).map_err(spatial_err_to_py);
     }
 
     let geoids = match geoids_opt {
@@ -189,8 +190,8 @@ pub fn get_region_filter(map: Option<&Bound<'_, PyDict>>) -> PyResult<RegionFilt
         Some(geoids_string) => geoids_string
             .split(',')
             .map(|s| Geoid::try_from(s.trim()))
-            .collect::<Result<Vec<_>, String>>()
-            .map_err(|e| PyException::new_err(format!("failure decoding geoids argument: {e}")))?,
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(geoid_err_to_py)?,
     };
     Ok(RegionFilter::Geoids(geoids))
 }

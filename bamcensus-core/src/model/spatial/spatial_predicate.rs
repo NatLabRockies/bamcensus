@@ -1,3 +1,4 @@
+use crate::error::SpatialError;
 use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr};
 
@@ -19,10 +20,12 @@ pub enum SpatialPredicate {
 
 impl SpatialPredicate {
     /// Validate parameters, including those constructed directly or deserialized.
-    pub fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> Result<(), SpatialError> {
         if let Self::AreaOverlap { min_fraction } = self {
             if !min_fraction.is_finite() || *min_fraction <= 0.0 || *min_fraction > 1.0 {
-                return Err("area overlap fraction must be finite and in (0, 1]".to_string());
+                return Err(SpatialError::InvalidAreaOverlapFraction {
+                    value: *min_fraction,
+                });
             }
         }
         Ok(())
@@ -41,7 +44,7 @@ impl fmt::Display for SpatialPredicate {
 }
 
 impl FromStr for SpatialPredicate {
-    type Err = String;
+    type Err = SpatialError;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         let predicate = match value {
@@ -52,10 +55,15 @@ impl FromStr for SpatialPredicate {
                 let fraction = value
                     .strip_prefix("area_overlap:")
                     .or_else(|| value.strip_prefix("area-overlap:"))
-                    .ok_or_else(|| format!("unknown spatial predicate: {value}"))?;
-                let min_fraction = fraction
-                    .parse::<f64>()
-                    .map_err(|e| format!("invalid area overlap fraction '{fraction}': {e}"))?;
+                    .ok_or_else(|| SpatialError::UnknownPredicate {
+                        value: value.to_string(),
+                    })?;
+                let min_fraction = fraction.parse::<f64>().map_err(|source| {
+                    SpatialError::InvalidAreaOverlapParse {
+                        value: fraction.to_string(),
+                        source,
+                    }
+                })?;
                 Self::AreaOverlap { min_fraction }
             }
         };

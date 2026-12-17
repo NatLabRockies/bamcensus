@@ -1,3 +1,4 @@
+use crate::error::LehdError;
 use crate::model::{FallbackPolicy, LodesQuery, WacRow, WacSegment, WacValue};
 use crate::ops::lodes_agg;
 use bamcensus_core::{
@@ -34,11 +35,14 @@ async fn try_fetch_lodes_data(
     client: &RetryClient,
     url: &str,
     wac_segments: &[WacSegment],
-) -> Result<Option<Vec<(Geoid, Vec<WacValue>)>>, String> {
+) -> Result<Option<Vec<(Geoid, Vec<WacValue>)>>, LehdError> {
     let Some(gzip_bytes) = client
         .retry_transient(|| async move {
-            let res = client.inner().get(url).send().await.map_err(|e| {
-                TransientError::Transient(format!("failure sending LODES HTTP request: {e}"))
+            let res = client.inner().get(url).send().await.map_err(|source| {
+                TransientError::Transient(LehdError::HttpMiddleware {
+                    url: url.to_string(),
+                    source,
+                })
             })?;
 
             let status = res.status();
@@ -47,22 +51,23 @@ async fn try_fetch_lodes_data(
                 return Ok(None);
             }
             if status == 429 || status == 408 || status.is_server_error() {
-                return Err(TransientError::Transient(format!(
-                    "LODES HTTP error {}: {}",
-                    status.as_u16(),
-                    url
-                )));
+                return Err(TransientError::Transient(LehdError::HttpStatus {
+                    url: url.to_string(),
+                    status: status.as_u16(),
+                }));
             }
             if !status.is_success() {
-                return Err(TransientError::Permanent(format!(
-                    "LODES HTTP error {}: {}",
-                    status.as_u16(),
-                    url
-                )));
+                return Err(TransientError::Permanent(LehdError::HttpStatus {
+                    url: url.to_string(),
+                    status: status.as_u16(),
+                }));
             }
 
-            let bytes = res.bytes().await.map_err(|e| {
-                TransientError::Transient(format!("failure reading response body: {e}"))
+            let bytes = res.bytes().await.map_err(|source| {
+                TransientError::Transient(LehdError::Http {
+                    url: url.to_string(),
+                    source,
+                })
             })?;
             Ok(Some(bytes))
         })
@@ -74,7 +79,7 @@ async fn try_fetch_lodes_data(
     let mut reader = ReaderBuilder::new().from_reader(GzDecoder::new(&gzip_bytes[..]));
     let mut result = vec![];
     for r in reader.deserialize() {
-        let row: WacRow = r.map_err(|e| format!("failure reading LODES response row: {e}"))?;
+        let row: WacRow = r?;
         let geoid = row.geoid()?;
         let mut row_result = vec![];
         for segment in wac_segments.iter() {
@@ -102,13 +107,13 @@ async fn try_fetch_lodes_data(
 ///
 /// - `Ok(Some((year, rows)))` if any candidate query succeeds
 /// - `Ok(None)` if all candidate queries are unavailable or return 404
-/// - `Err(String)` if a fatal error occurs
+/// - `Err(LehdError)` if a fatal error occurs
 async fn run_with_fallback(
     client: &RetryClient,
     query: &LodesQuery,
     fallback_policy: FallbackPolicy,
     wac_segments: &[WacSegment],
-) -> Result<Option<(u64, Vec<(Geoid, Vec<WacValue>)>)>, String> {
+) -> Result<Option<(u64, Vec<(Geoid, Vec<WacValue>)>)>, LehdError> {
     let base_year = query.year();
     let candidate_years = fallback_policy.candidate_years(base_year);
 
@@ -155,7 +160,7 @@ pub async fn run_wac(
     queries: &[LodesQuery],
     wac_segments: &[WacSegment],
     agg: Option<(GeoidType, NumericAggregation)>,
-) -> Result<Vec<(Geoid, Vec<WacValue>)>, String> {
+) -> Result<Vec<(Geoid, Vec<WacValue>)>, LehdError> {
     run_wac_with_fallback(
         client,
         queries,
@@ -181,7 +186,7 @@ pub async fn run_wac_with_fallback(
     wac_segments: &[WacSegment],
     agg: Option<(GeoidType, NumericAggregation)>,
     fallback_policy: FallbackPolicy,
-) -> Result<Vec<(Geoid, Vec<WacValue>)>, String> {
+) -> Result<Vec<(Geoid, Vec<WacValue>)>, LehdError> {
     Ok(
         run_wac_queries(client, queries, wac_segments, agg, fallback_policy, false)
             .await?
@@ -198,7 +203,7 @@ pub async fn run_wac_with_fallback_and_metadata(
     wac_segments: &[WacSegment],
     agg: Option<(GeoidType, NumericAggregation)>,
     fallback_policy: FallbackPolicy,
-) -> Result<LodesWacResponse, String> {
+) -> Result<LodesWacResponse, LehdError> {
     run_wac_queries(client, queries, wac_segments, agg, fallback_policy, true).await
 }
 
@@ -209,12 +214,14 @@ async fn run_wac_queries(
     agg: Option<(GeoidType, NumericAggregation)>,
     fallback_policy: FallbackPolicy,
     preserve_years: bool,
-) -> Result<LodesWacResponse, String> {
+) -> Result<LodesWacResponse, LehdError> {
     // setup progress bar
     let pb_builder = kdam::BarBuilder::default()
         .total(queries.len())
         .desc("LODES downloads");
-    let pb = Arc::new(Mutex::new(pb_builder.build()?));
+    let pb = Arc::new(Mutex::new(
+        pb_builder.build().map_err(LehdError::ProgressBar)?,
+    ));
 
     // run each query in parallel with bounded concurrency and fallback logic
     let responses = queries.iter().map(|query| {
@@ -227,17 +234,21 @@ async fn run_wac_queries(
             // update progress bar
             let _pb_update_result = pb
                 .lock()
-                .map_err(|e| format!("failure aquiring progress bar mutex lock: {e}"))
+                .map_err(|e| {
+                    LehdError::ProgressBar(format!("failure aquiring progress bar mutex lock: {e}"))
+                })
                 .and_then(|mut pb_guard| {
                     pb_guard
                         .update(1)
-                        .map_err(|e| format!("failure on pb update: {e}"))
+                        .map_err(|e| LehdError::ProgressBar(format!("failure on pb update: {e}")))
                 })?;
 
             match result? {
                 Some((year, data)) => Ok((Some((query.state_code.to_fips_string(), year)), data)),
                 None if fallback_policy == FallbackPolicy::FailAlways => {
-                    Err(format!("LODES data not available for {query}"))
+                    Err(LehdError::DataUnavailable {
+                        query: query.to_string(),
+                    })
                 }
                 None => {
                     eprintln!("LODES data not available for {query} after exhausting fallback years; skipping");
@@ -253,7 +264,7 @@ async fn run_wac_queries(
         .collect::<Vec<_>>()
         .await
         .into_iter()
-        .collect::<Result<Vec<_>, String>>()?;
+        .collect::<Result<Vec<_>, LehdError>>()?;
     let mut selected_years = BTreeMap::new();
     let mut response_rows = Vec::new();
     for (selected_year, rows) in responses {
@@ -261,7 +272,11 @@ async fn run_wac_queries(
             if let Some((state, year)) = selected_year {
                 if let Some(previous) = selected_years.insert(state.clone(), year) {
                     if previous != year {
-                        return Err(format!("multiple LODES source years selected for state {state}: {previous} and {year}"));
+                        return Err(LehdError::ConflictingSourceYears {
+                            state,
+                            previous,
+                            current: year,
+                        });
                     }
                 }
             }
@@ -427,7 +442,7 @@ mod tests {
             .await
             .err()
             .unwrap();
-        assert!(error.contains("not available"));
+        assert!(error.to_string().contains("not available"));
         server.abort();
     }
 
@@ -445,7 +460,7 @@ mod tests {
             .await
             .err()
             .unwrap();
-            assert!(error.contains(message), "{error}");
+            assert!(error.to_string().contains(message), "{error}");
         }
         server.abort();
     }
@@ -477,7 +492,7 @@ mod tests {
         .await
         .err()
         .unwrap();
-        assert!(error.contains("multiple LODES source years"));
+        assert!(error.to_string().contains("multiple LODES source years"));
         let rows = run_wac(&client, &queries, &[WacSegment::C000], None)
             .await
             .unwrap();
@@ -526,7 +541,7 @@ mod tests {
         let err = try_fetch_lodes_data(&client, &url, &[WacSegment::C000])
             .await
             .unwrap_err();
-        assert!(err.contains("503"), "{err}");
+        assert!(err.to_string().contains("503"), "{err}");
         assert_eq!(attempts.load(Ordering::SeqCst), 2);
         server.abort();
     }

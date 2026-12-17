@@ -1,11 +1,14 @@
 use bamcensus_core::model::identifier::{Geoid, GeoidType};
 use bamcensus_core::ops::agg::NumericAggregation;
+use bamcensus_core::ops::cli;
 use bamcensus_core::ops::http::RetryClient;
 use bamcensus_lehd::api::lodes_api;
 use bamcensus_lehd::model::{
     LodesDataset, LodesEdition, LodesJobType, WacSegment, WorkplaceSegment,
 };
+use bamcensus_lehd::LehdError;
 use clap::Parser;
+use std::process::ExitCode;
 
 // todo: top level here should be a LEHD command
 #[derive(Parser)]
@@ -37,22 +40,18 @@ pub struct LodesCliArgs {
 }
 
 impl LodesCliArgs {
-    pub fn get_state_geoids(&self) -> Result<Vec<Geoid>, String> {
+    pub fn get_state_geoids(&self) -> Result<Vec<Geoid>, LehdError> {
         match &self.geoids {
             Some(s) => s
                 .split(',')
-                .map(Geoid::try_from)
+                .map(|v| Geoid::try_from(v).map_err(LehdError::from))
                 .collect::<Result<Vec<_>, _>>(),
             None => Ok(Geoid::all_states()),
         }
     }
 }
 
-#[tokio::main]
-async fn main() {
-    env_logger::init();
-    let args = LodesCliArgs::parse();
-
+async fn run(args: LodesCliArgs) -> Result<(), LehdError> {
     let edition = args.edition.unwrap_or_default();
     let segment = args.segment.unwrap_or_default();
     let job_type = args.jobtype.unwrap_or_default();
@@ -64,14 +63,13 @@ async fn main() {
         year,
     };
     let wac_segments = vec![WacSegment::C000];
-    let state_codes = args.get_state_geoids().unwrap();
+    let state_codes = args.get_state_geoids()?;
     let agg_fn = args.agg_fn.unwrap_or_default();
     let output_geoid_type = args.agg_geoid_type.unwrap_or(GeoidType::Block);
     let queries = state_codes
         .iter()
         .map(|s| dataset.create_query(s))
-        .collect::<Result<Vec<_>, _>>()
-        .unwrap();
+        .collect::<Result<Vec<_>, _>>()?;
 
     println!("executing LODES download");
     let client = RetryClient::default();
@@ -81,8 +79,7 @@ async fn main() {
         &wac_segments,
         Some((output_geoid_type, agg_fn)),
     )
-    .await
-    .unwrap();
+    .await?;
 
     let n_res = agg_rows.len();
     println!("{n_res} agg rows");
@@ -93,4 +90,13 @@ async fn main() {
             println!("  {value}");
         }
     }
+    Ok(())
+}
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    env_logger::init();
+    let args = LodesCliArgs::parse();
+    let result = run(args).await;
+    cli::handle_app_result(result)
 }
