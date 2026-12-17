@@ -18,12 +18,12 @@ bamcensus-acs = { workspace = true }
 bamcensus-core = { workspace = true }
 bamcensus-lehd = { workspace = true }
 bamcensus-tiger = { workspace = true }
+geozero = { workspace = true }
 itertools = { workspace = true }
 pyo3 = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
-wkt = { workspace = true }
 
 [lints]
 workspace = true

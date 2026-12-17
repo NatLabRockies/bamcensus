@@ -29,6 +29,7 @@ csv = { workspace = true }
 env_logger = { workspace = true }
 futures = { workspace = true }
 geo = { workspace = true }
+geozero = { workspace = true }
 itertools = { workspace = true }
 kdam = { workspace = true }
 log = { workspace = true }
@@ -37,7 +38,6 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
-wkt = { workspace = true }
 
 [dev-dependencies]
 shapefile = { workspace = true }

@@ -13,20 +13,21 @@ bamcensus-core = { workspace = true }
 futures = { workspace = true }
 geo = { workspace = true }
 geo-types = { workspace = true }
-geojson = { workspace = true }
+geozero = { workspace = true }
 itertools = { workspace = true }
 kdam = { workspace = true }
 log = { workspace = true }
 reqwest = { workspace = true, features = ["stream"] }
 reqwest-middleware = { workspace = true }
 serde = { workspace = true }
-shapefile = { workspace = true }
 tempfile = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
-wkt = { workspace = true }
 zip = { workspace = true }
+
+[dev-dependencies]
+shapefile = { workspace = true }
 
 [lints]
 workspace = true

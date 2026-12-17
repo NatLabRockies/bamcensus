@@ -6,12 +6,14 @@ use bamcensus_core::model::identifier::GeoidType;
 use bamcensus_core::ops::http::{RetryClient, TransientError};
 use futures::{stream, StreamExt};
 use geo_types::Geometry;
+use geozero::error::GeozeroError;
+use geozero::geo_types::GeoWriter;
+use geozero::shp::ShpReader;
+use geozero::{ColumnValue, FeatureProcessor, GeomProcessor, PropertyProcessor};
 use itertools::Itertools;
 use kdam::BarExt;
 use log;
 use reqwest::StatusCode;
-use shapefile::dbase::Record;
-use shapefile::{dbase, Shape, ShapeReader};
 use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{Cursor, Read, Seek, SeekFrom};
@@ -50,8 +52,12 @@ pub async fn run(
         let lookup = &lookup;
         let pb = pb.clone();
         async move {
-            let result = read_resource(client, &tiger, |shape, record| {
-                into_geoid_and_geometry(shape, record, lookup, &tiger)
+            let result = read_resource(client, &tiger, |geoid, geometry| {
+                if lookup.contains(&&geoid) {
+                    Ok(Some((geoid, geometry)))
+                } else {
+                    Ok(None)
+                }
             })
             .await?;
 
@@ -75,11 +81,14 @@ pub async fn run(
     Ok(result)
 }
 
-pub(crate) async fn read_resource<T>(
+pub(crate) async fn read_resource<T, F>(
     client: &RetryClient,
     resource: &TigerResource,
-    select: impl Fn(Shape, Record) -> Result<Option<T>, TigerError>,
-) -> Result<Vec<T>, TigerError> {
+    select: F,
+) -> Result<Vec<T>, TigerError>
+where
+    F: FnMut(Geoid, Geometry<f64>) -> Result<Option<T>, TigerError>,
+{
     let file = get_or_download_tiger_zip(client, &resource.uri).await?;
     let mut archive = ZipArchive::new(file).map_err(|source| TigerError::Zip {
         context: format!("failure reading TIGER archive {}", resource.uri),
@@ -89,18 +98,45 @@ pub(crate) async fn read_resource<T>(
     let dbf_filename = get_zip_filename(&archive, ".dbf")?;
     let shp_contents = zip_file_into_string(&mut archive, &shp_filename)?;
     let dbf_contents = zip_file_into_string(&mut archive, &dbf_filename)?;
-    let mut reader = create_shapefile_reader(&shp_contents, &dbf_contents)?;
-    let mut result = Vec::new();
-    for row in reader.iter_shapes_and_records() {
-        let (shape, record) = row.map_err(|source| TigerError::Shapefile {
-            context: "failure reading shapefile shape/record".to_string(),
+    let mut reader = ShpReader::new(Cursor::new(&shp_contents)).map_err(|source| {
+        TigerError::Shapefile {
+            context: "failure building shape reader".to_string(),
+            source,
+        }
+    })?;
+    reader
+        .add_dbf_source(Cursor::new(&dbf_contents))
+        .map_err(|source| TigerError::Shapefile {
+            context: "failure building dbf reader".to_string(),
             source,
         })?;
-        if let Some(selected) = select(shape, record)? {
-            result.push(selected);
+
+    let mut collector = TigerFeatureCollector::new(resource.geoid_type, select);
+    let mut shp_err = None;
+    {
+        let iter = reader
+            .iter_features(&mut collector)
+            .map_err(|source| TigerError::Shapefile {
+                context: "failure iterating shapefile features".to_string(),
+                source,
+            })?;
+        for row in iter {
+            if let Err(source) = row {
+                shp_err = Some(source);
+                break;
+            }
         }
     }
-    Ok(result)
+    if let Some(err) = collector.error.take() {
+        return Err(err);
+    }
+    if let Some(source) = shp_err {
+        return Err(TigerError::Shapefile {
+            context: "failure reading shapefile shape/record".to_string(),
+            source,
+        });
+    }
+    Ok(collector.results)
 }
 
 async fn get_or_download_tiger_zip(client: &RetryClient, uri: &str) -> Result<File, TigerError> {
@@ -217,62 +253,181 @@ fn tiger_cache_path(uri: &str) -> Option<PathBuf> {
     Some(base_dir.join("tiger").join(relative))
 }
 
-fn into_geoid_and_geometry(
-    shape: Shape,
-    record: Record,
-    lookup: &HashSet<&&Geoid>,
-    tiger_uri: &TigerResource,
-) -> Result<Option<(Geoid, Geometry)>, TigerError> {
-    let geoid = get_geoid_from_record(&record, &tiger_uri.geoid_type)?;
-    if lookup.contains(&&geoid) {
-        let geometry: Geometry<f64> = shape.try_into().map_err(|source| TigerError::Shapefile {
-            context: "could not convert shape into geometry".to_string(),
-            source,
-        })?;
-        Ok(Some((geoid, geometry)))
-    } else {
-        Ok(None)
+const GEOID_COLUMN_NAMES: [&str; 3] = ["GEOID", "GEOID20", "GEOID10"];
+
+struct TigerFeatureCollector<T, F> {
+    geoid_type: GeoidType,
+    select: F,
+    geo_writer: GeoWriter,
+    best_geoid_rank: Option<usize>,
+    geoid_field: Option<String>,
+    geoid_value: Option<Result<String, String>>,
+    results: Vec<T>,
+    error: Option<TigerError>,
+}
+
+impl<T, F> TigerFeatureCollector<T, F> {
+    fn new(geoid_type: GeoidType, select: F) -> Self {
+        Self {
+            geoid_type,
+            select,
+            geo_writer: GeoWriter::new(),
+            best_geoid_rank: None,
+            geoid_field: None,
+            geoid_value: None,
+            results: Vec::new(),
+            error: None,
+        }
+    }
+
+    fn resolve_geoid(&self) -> Result<Geoid, TigerError> {
+        let (Some(field), Some(value)) = (&self.geoid_field, &self.geoid_value) else {
+            return Err(TigerError::MissingGeoidColumn {
+                candidates: GEOID_COLUMN_NAMES.iter().join(","),
+            });
+        };
+        match value {
+            Ok(s) if s.is_empty() => Err(TigerError::EmptyGeoidField {
+                field: field.clone(),
+            }),
+            Ok(s) => Ok(self.geoid_type.geoid_from_str(s)?),
+            Err(found) => Err(TigerError::InvalidGeoidFieldType {
+                field: field.clone(),
+                value: found.clone(),
+            }),
+        }
     }
 }
 
-const GEOID_COLUMN_NAMES: [&str; 3] = ["GEOID", "GEOID20", "GEOID10"];
+impl<T, F> GeomProcessor for TigerFeatureCollector<T, F> {
+    fn xy(&mut self, x: f64, y: f64, idx: usize) -> geozero::error::Result<()> {
+        self.geo_writer.xy(x, y, idx)
+    }
+    fn coordinate(
+        &mut self,
+        x: f64,
+        y: f64,
+        z: Option<f64>,
+        m: Option<f64>,
+        t: Option<f64>,
+        tm: Option<u64>,
+        idx: usize,
+    ) -> geozero::error::Result<()> {
+        self.geo_writer.coordinate(x, y, z, m, t, tm, idx)
+    }
+    fn point_begin(&mut self, idx: usize) -> geozero::error::Result<()> {
+        self.geo_writer.point_begin(idx)
+    }
+    fn point_end(&mut self, idx: usize) -> geozero::error::Result<()> {
+        self.geo_writer.point_end(idx)
+    }
+    fn multipoint_begin(&mut self, size: usize, idx: usize) -> geozero::error::Result<()> {
+        self.geo_writer.multipoint_begin(size, idx)
+    }
+    fn multipoint_end(&mut self, idx: usize) -> geozero::error::Result<()> {
+        self.geo_writer.multipoint_end(idx)
+    }
+    fn linestring_begin(
+        &mut self,
+        tagged: bool,
+        size: usize,
+        idx: usize,
+    ) -> geozero::error::Result<()> {
+        self.geo_writer.linestring_begin(tagged, size, idx)
+    }
+    fn linestring_end(&mut self, tagged: bool, idx: usize) -> geozero::error::Result<()> {
+        self.geo_writer.linestring_end(tagged, idx)
+    }
+    fn multilinestring_begin(&mut self, size: usize, idx: usize) -> geozero::error::Result<()> {
+        self.geo_writer.multilinestring_begin(size, idx)
+    }
+    fn multilinestring_end(&mut self, idx: usize) -> geozero::error::Result<()> {
+        self.geo_writer.multilinestring_end(idx)
+    }
+    fn polygon_begin(
+        &mut self,
+        tagged: bool,
+        size: usize,
+        idx: usize,
+    ) -> geozero::error::Result<()> {
+        self.geo_writer.polygon_begin(tagged, size, idx)
+    }
+    fn polygon_end(&mut self, tagged: bool, idx: usize) -> geozero::error::Result<()> {
+        self.geo_writer.polygon_end(tagged, idx)
+    }
+    fn multipolygon_begin(&mut self, size: usize, idx: usize) -> geozero::error::Result<()> {
+        self.geo_writer.multipolygon_begin(size, idx)
+    }
+    fn multipolygon_end(&mut self, idx: usize) -> geozero::error::Result<()> {
+        self.geo_writer.multipolygon_end(idx)
+    }
+    fn geometrycollection_begin(&mut self, size: usize, idx: usize) -> geozero::error::Result<()> {
+        self.geo_writer.geometrycollection_begin(size, idx)
+    }
+    fn geometrycollection_end(&mut self, idx: usize) -> geozero::error::Result<()> {
+        self.geo_writer.geometrycollection_end(idx)
+    }
+}
 
-/// attempts all three conventions for GEOID column names. order is:
-/// 1. "GEOID"   - most general
-/// 2. "GEOID20" - latest
-/// 3. "GEOID10" - when general or latest is not present
-pub(crate) fn get_geoid_from_record(
-    record: &Record,
-    geoid_type: &GeoidType,
-) -> Result<Geoid, TigerError> {
-    let field_name = GEOID_COLUMN_NAMES
-        .iter()
-        .find(|col| record.get(col).is_some())
-        .ok_or_else(|| TigerError::MissingGeoidColumn {
-            candidates: GEOID_COLUMN_NAMES.iter().join(","),
-        })?;
-    let field_value = record
-        .get(field_name)
-        .ok_or_else(|| TigerError::MissingGeoidColumn {
-            candidates: GEOID_COLUMN_NAMES.iter().join(","),
-        })?;
-    let geoid = match field_value {
-        dbase::FieldValue::Character(s) => match s {
-            Some(geoid_string) => geoid_type.geoid_from_str(geoid_string)?,
-            None => {
-                return Err(TigerError::EmptyGeoidField {
-                    field: (*field_name).to_string(),
-                })
+impl<T, F> PropertyProcessor for TigerFeatureCollector<T, F> {
+    fn property(
+        &mut self,
+        _idx: usize,
+        name: &str,
+        value: &ColumnValue<'_>,
+    ) -> geozero::error::Result<bool> {
+        if let Some(rank) = GEOID_COLUMN_NAMES.iter().position(|col| *col == name) {
+            if self.best_geoid_rank.is_none_or(|best| rank < best) {
+                self.best_geoid_rank = Some(rank);
+                self.geoid_field = Some(name.to_string());
+                self.geoid_value = Some(match value {
+                    ColumnValue::String(s) => Ok((*s).to_string()),
+                    other => Err(other.to_string()),
+                });
             }
-        },
-        _ => {
-            return Err(TigerError::InvalidGeoidFieldType {
-                field: (*field_name).to_string(),
-                value: field_value.to_string(),
-            })
         }
-    };
-    Ok(geoid)
+        Ok(false)
+    }
+}
+
+impl<T, F> FeatureProcessor for TigerFeatureCollector<T, F>
+where
+    F: FnMut(Geoid, Geometry<f64>) -> Result<Option<T>, TigerError>,
+{
+    fn feature_begin(&mut self, _idx: u64) -> geozero::error::Result<()> {
+        let _ = self.geo_writer.take_geometry();
+        self.best_geoid_rank = None;
+        self.geoid_field = None;
+        self.geoid_value = None;
+        Ok(())
+    }
+
+    fn feature_end(&mut self, _idx: u64) -> geozero::error::Result<()> {
+        if self.error.is_some() {
+            return Ok(());
+        }
+        let geoid = match self.resolve_geoid() {
+            Ok(geoid) => geoid,
+            Err(err) => {
+                let msg = err.to_string();
+                self.error = Some(err);
+                return Err(GeozeroError::Feature(msg));
+            }
+        };
+        let Some(geometry) = self.geo_writer.take_geometry() else {
+            return Err(GeozeroError::GeometryFormat);
+        };
+        match (self.select)(geoid, geometry) {
+            Ok(Some(selected)) => self.results.push(selected),
+            Ok(None) => {}
+            Err(err) => {
+                let msg = err.to_string();
+                self.error = Some(err);
+                return Err(GeozeroError::Feature(msg));
+            }
+        }
+        Ok(())
+    }
 }
 
 async fn download(client: &RetryClient, uri: &str, write_file: File) -> Result<(), TigerError> {
@@ -384,27 +539,6 @@ fn zip_file_into_string(
             source,
         })?;
     Ok(contents)
-}
-
-type TigerShapefileReader<'a> =
-    Result<shapefile::Reader<Cursor<&'a Vec<u8>>, Cursor<&'a Vec<u8>>>, TigerError>;
-fn create_shapefile_reader<'a>(
-    shp_contents: &'a Vec<u8>,
-    dbf_contents: &'a Vec<u8>,
-) -> TigerShapefileReader<'a> {
-    let shp_cursor = Cursor::new(shp_contents);
-    let dbf_cursor = Cursor::new(dbf_contents);
-    let shape_reader = ShapeReader::new(shp_cursor).map_err(|source| TigerError::Shapefile {
-        context: "failure building shape reader".to_string(),
-        source,
-    })?;
-    let database_reader = dbase::Reader::new(dbf_cursor).map_err(|source| TigerError::Dbase {
-        context: "failure building dbf reader".to_string(),
-        source,
-    })?;
-    let reader: shapefile::Reader<Cursor<&Vec<u8>>, Cursor<&Vec<u8>>> =
-        shapefile::Reader::new(shape_reader, database_reader);
-    Ok(reader)
 }
 
 #[cfg(test)]

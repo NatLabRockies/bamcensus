@@ -6,8 +6,8 @@ use bamcensus_tiger::model::TigerResourceBuilder;
 use bamcensus_tiger::ops::geometry_io::parse_geometry_input;
 use bamcensus_tiger::ops::spatial_resolver;
 use clap::Parser;
+use geozero::ToWkt;
 use serde::Serialize;
-use wkt::ToWkt;
 
 #[derive(Parser, Debug)]
 #[command(author, version, about = "Resolve a polygon to matching TIGER/Line GEOIDs", long_about = None)]
@@ -75,11 +75,18 @@ impl TigerAppCli {
         let rows: Vec<TigerGeoidRow> = resolved
             .matched_geometries
             .into_iter()
-            .map(|(geoid, geom)| TigerGeoidRow {
-                geoid: geoid.geoid_string(),
-                geometry: self.include_geometry.then(|| geom.to_wkt().to_string()),
+            .map(|(geoid, geom)| {
+                let geometry = if self.include_geometry {
+                    Some(geom.to_wkt()?)
+                } else {
+                    None
+                };
+                Ok(TigerGeoidRow {
+                    geoid: geoid.geoid_string(),
+                    geometry,
+                })
             })
-            .collect();
+            .collect::<Result<Vec<_>, BamcensusError>>()?;
 
         match &self.output_file {
             Some(path) => {

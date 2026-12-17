@@ -5,12 +5,12 @@ use bamcensus_core::ops::http::RetryClient;
 use bamcensus_tiger::model::TigerResourceBuilder;
 use bamcensus_tiger::ops::geometry_io::parse_geometry_input;
 use bamcensus_tiger::ops::spatial_resolver;
+use geozero::ToWkt;
 use pyo3::types::{PyDict, PyList};
 use pyo3::{
     exceptions::{PyRuntimeError, PyValueError},
     prelude::*,
 };
-use wkt::ToWkt;
 
 #[pyfunction]
 #[pyo3(signature = (year, polygon, output_resolution, spatial_predicate="intersects", min_overlap=None, include_geometry=false))]
@@ -65,7 +65,10 @@ pub fn resolve_geoids_python<'a>(
             .map(|(geoid, geom)| {
                 let dict = PyDict::new(py);
                 dict.set_item("geoid", geoid.geoid_string())?;
-                dict.set_item("geometry", geom.to_wkt().to_string())?;
+                let wkt = geom
+                    .to_wkt()
+                    .map_err(|e| PyRuntimeError::new_err(format!("WKT serialization error: {e}")))?;
+                dict.set_item("geometry", wkt)?;
                 Ok(dict)
             })
             .collect::<PyResult<Vec<_>>>()?;
