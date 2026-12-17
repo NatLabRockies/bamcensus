@@ -1,11 +1,13 @@
 use super::acs_tiger::{self, AcsRegionQueryParams};
 use super::region_args::RegionCliArgs;
 use crate::error::BamcensusError;
-use crate::model::acs_tiger_output_row::AcsTigerOutputRow;
+use crate::model::output::OutputFormat;
+use crate::ops::output::write_acs_output;
 use bamcensus_acs::model::AcsType;
 use bamcensus_core::model::identifier::GeoidType;
 use clap::Parser;
 use itertools::Itertools;
+use std::path::Path;
 
 #[derive(Parser, Debug)]
 #[command(author, version, about, long_about = None)]
@@ -30,6 +32,12 @@ pub struct AcsTigerAppCli {
     /// path and file to write result. if not provided, will use a concatenation of the CLI arguments
     #[arg(long)]
     pub output_file: Option<String>,
+    /// output file format (inferred from --output-file extension if omitted, defaulting to csv)
+    #[arg(long, value_enum)]
+    pub output_format: Option<OutputFormat>,
+    /// retain all TIGER/Line DBF attributes on output rows
+    #[arg(long, default_value_t = false)]
+    pub keep_tiger_fields: bool,
 }
 
 impl AcsTigerAppCli {
@@ -46,18 +54,21 @@ impl AcsTigerAppCli {
             region,
             output_resolution: self.output_resolution,
             acs_token: Some(self.acs_token.clone()),
+            keep_tiger_fields: self.keep_tiger_fields,
         };
 
+        let format = OutputFormat::resolve(self.output_format, self.output_file.as_deref());
         let res_msg = match self.output_resolution {
             Some(res) => res.to_string(),
             None => String::new(),
         };
         let filename = match &self.output_file {
             None => {
+                let ext = format.extension();
                 if res_msg.is_empty() {
-                    format!("{}-{}.csv", self.year, self.acs_type)
+                    format!("{}-{}.{ext}", self.year, self.acs_type)
                 } else {
-                    format!("{}-{}-{}.csv", self.year, self.acs_type, res_msg)
+                    format!("{}-{}-{}.{ext}", self.year, self.acs_type, res_msg)
                 }
             }
             Some(f) => f.clone(),
@@ -83,26 +94,7 @@ impl AcsTigerAppCli {
             }
         }
 
-        let mut writer = csv::WriterBuilder::new()
-            .from_path(&filename)
-            .map_err(|source| BamcensusError::Csv {
-                context: format!("cannot open output CSV {filename}"),
-                source,
-            })?;
-        for row in res.join_dataset {
-            let out_row = AcsTigerOutputRow::try_from(row)?;
-            writer
-                .serialize(out_row)
-                .map_err(|source| BamcensusError::Csv {
-                    context: format!("cannot write row to {filename}"),
-                    source,
-                })?;
-        }
-
-        writer.flush().map_err(|source| BamcensusError::Io {
-            context: format!("cannot flush output CSV {filename}"),
-            source,
-        })?;
+        write_acs_output(res.join_dataset, Path::new(&filename), format)?;
         Ok(())
     }
 }

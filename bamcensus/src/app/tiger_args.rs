@@ -1,13 +1,15 @@
 use super::region_args::RegionCliArgs;
 use crate::error::BamcensusError;
-use bamcensus_core::model::identifier::{GeoidType, HasGeoidString};
+use crate::model::output::OutputFormat;
+use crate::ops::output::write_tiger_output;
+use bamcensus_core::model::identifier::GeoidType;
 use bamcensus_core::ops::http::RetryClient;
 use bamcensus_tiger::model::TigerResourceBuilder;
 use bamcensus_tiger::ops::geometry_io::parse_geometry_input;
 use bamcensus_tiger::ops::spatial_resolver;
 use clap::Parser;
-use geozero::ToWkt;
-use serde::Serialize;
+use geo::{Geometry, GeometryCollection};
+use std::path::Path;
 
 #[derive(Parser, Debug)]
 #[command(author, version, about = "Resolve a polygon to matching TIGER/Line GEOIDs", long_about = None)]
@@ -30,22 +32,21 @@ pub struct TigerAppCli {
     /// include WKT geometry column in output
     #[arg(long, default_value_t = false)]
     pub include_geometry: bool,
-    /// optional CSV file path to write results; prints to stdout if omitted
+    /// optional file path to write results; prints CSV to stdout if omitted
     #[arg(long)]
     pub output_file: Option<String>,
+    /// output file format (inferred from --output-file extension if omitted, defaulting to csv)
+    #[arg(long, value_enum)]
+    pub output_format: Option<OutputFormat>,
+    /// retain all TIGER/Line DBF attributes on output rows
+    #[arg(long, default_value_t = false)]
+    pub keep_tiger_fields: bool,
     /// maximum number of concurrent TIGER/Line downloads (defaults to 8)
     #[arg(long)]
     pub max_concurrency: Option<std::num::NonZeroUsize>,
     /// maximum number of retries for transient HTTP and streaming failures (defaults to 3)
     #[arg(long)]
     pub max_retries: Option<u32>,
-}
-
-#[derive(Serialize)]
-struct TigerGeoidRow {
-    geoid: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    geometry: Option<String>,
 }
 
 impl TigerAppCli {
@@ -62,65 +63,36 @@ impl TigerAppCli {
         let client = RetryClient::builder()
             .with_optional_max_retries(self.max_retries)
             .build();
-        let resolved = spatial_resolver::resolve_polygon(
+        let mut resolved = spatial_resolver::resolve_polygon_with_options(
             &client,
             &builder,
             &geometry,
             self.output_resolution,
             predicate,
             self.max_concurrency,
+            self.keep_tiger_fields,
         )
         .await?;
 
-        let rows: Vec<TigerGeoidRow> = resolved
+        let format = OutputFormat::resolve(self.output_format, self.output_file.as_deref());
+        let rows: Vec<_> = resolved
             .matched_geometries
             .into_iter()
             .map(|(geoid, geom)| {
-                let geometry = if self.include_geometry {
-                    Some(geom.to_wkt()?)
+                let attrs = resolved.matched_attributes.remove(&geoid);
+                let out_geom = if self.include_geometry || format != OutputFormat::Csv {
+                    geom
                 } else {
-                    None
+                    Geometry::GeometryCollection(GeometryCollection(Vec::new()))
                 };
-                Ok(TigerGeoidRow {
-                    geoid: geoid.geoid_string(),
-                    geometry,
-                })
+                (geoid, out_geom, attrs)
             })
-            .collect::<Result<Vec<_>, BamcensusError>>()?;
+            .collect();
 
-        match &self.output_file {
-            Some(path) => {
-                let mut writer = csv::WriterBuilder::new()
-                    .from_path(path)
-                    .map_err(|source| BamcensusError::Csv {
-                        context: format!("cannot open output CSV {path}"),
-                        source,
-                    })?;
-                for row in &rows {
-                    writer
-                        .serialize(row)
-                        .map_err(|source| BamcensusError::Csv {
-                            context: format!("cannot write row to {path}"),
-                            source,
-                        })?;
-                }
-                println!("wrote {} matching GEOIDs to {}", rows.len(), path);
-            }
-            None => {
-                let mut writer = csv::WriterBuilder::new().from_writer(std::io::stdout());
-                for row in &rows {
-                    writer
-                        .serialize(row)
-                        .map_err(|source| BamcensusError::Csv {
-                            context: "cannot write row to stdout".to_string(),
-                            source,
-                        })?;
-                }
-                writer.flush().map_err(|source| BamcensusError::Io {
-                    context: "cannot flush stdout".to_string(),
-                    source,
-                })?;
-            }
+        let count = rows.len();
+        write_tiger_output(rows, self.output_file.as_deref().map(Path::new), format)?;
+        if let Some(path) = &self.output_file {
+            println!("wrote {} matching GEOIDs to {}", count, path);
         }
         Ok(())
     }

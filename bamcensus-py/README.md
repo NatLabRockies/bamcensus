@@ -27,6 +27,7 @@ gdf = bamcensus.run_acs_tiger(
     output_resolution="census_tract",  # or wildcard="census_tract"
     acs_query="NAME,B01001_001E",
     acs_type="five_year",
+    keep_tiger_fields=True,  # optional: retain all TIGER/Line DBF attributes
 )
 ```
 
@@ -44,6 +45,7 @@ gdf = bamcensus.run_wac_tiger(
     output_resolution="census_tract",  # or wildcard="census_tract"
     wac_segments="C000",
     fallback_policy="try_2_years_back",
+    keep_tiger_fields=True,  # optional: retain all TIGER/Line DBF attributes
 )
 
 # Query by polygon (accepts Shapely geometry, GeoDataFrame/GeoSeries in any CRS,
@@ -57,12 +59,14 @@ gdf_poly = bamcensus.run_wac_tiger(
     wac_segments="C000",
 )
 
-# Standalone polygon-to-GEOID lookup
+# Standalone polygon-to-GEOID lookup (returns list[str], or DataFrame/GeoDataFrame
+# when keep_tiger_fields=True or include_geometry=True)
 tract_geoids = bamcensus.resolve_geoids(
     year=2020,
     polygon=study_area,
     output_resolution="census_tract",
     spatial_predicate="centroid_within",
+    keep_tiger_fields=False,
 )
 ```
 

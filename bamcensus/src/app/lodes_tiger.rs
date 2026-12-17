@@ -7,7 +7,7 @@ use bamcensus_core::ops::http::RetryClient;
 use bamcensus_lehd::api::lodes_api;
 use bamcensus_lehd::model::{FallbackPolicy, LodesDataset, LodesQuery, WacSegment, WacValue};
 use bamcensus_lehd::LehdError;
-use bamcensus_tiger::model::TigerResourceBuilder;
+use bamcensus_tiger::model::{TigerFeature, TigerResourceBuilder};
 use bamcensus_tiger::ops::{spatial_resolver, tiger_api};
 use bamcensus_tiger::TigerError;
 use geo::Geometry;
@@ -117,6 +117,28 @@ pub async fn run_with_client(
     dataset: &LodesDataset,
     fallback_policy: FallbackPolicy,
 ) -> Result<LodesTigerResponse, BamcensusError> {
+    run_with_options(
+        client,
+        geoids,
+        agg_geoid_type,
+        wac_segments,
+        dataset,
+        fallback_policy,
+        false,
+    )
+    .await
+}
+
+/// Run a GEOID query using the supplied client, optionally retaining all TIGER/Line DBF attributes.
+pub async fn run_with_options(
+    client: &RetryClient,
+    geoids: &[Geoid],
+    agg_geoid_type: &Option<GeoidType>,
+    wac_segments: &[WacSegment],
+    dataset: &LodesDataset,
+    fallback_policy: FallbackPolicy,
+    keep_tiger_fields: bool,
+) -> Result<LodesTigerResponse, BamcensusError> {
     // input: i have a set of geoids that describe a region. i want to download
     // lodes data and aggregate it to some GeoidType.
     // use the LODES dataset argument to build URIs for all LODES downloads
@@ -157,15 +179,17 @@ pub async fn run_with_client(
     let tiger_year = dataset.tiger_year();
     let tiger_uri_builder = TigerResourceBuilder::new(tiger_year)?;
     let lodes_geoids = &lodes_filtered.iter().map(|(geoid, _)| geoid).collect_vec();
-    let tiger_response = tiger_api::run(client, &tiger_uri_builder, lodes_geoids).await?;
+    let tiger_response =
+        tiger_api::run_with_options(client, &tiger_uri_builder, lodes_geoids, keep_tiger_fields)
+            .await?;
 
-    type NestedResult = (Vec<Vec<(Geoid, Geometry<f64>)>>, Vec<TigerError>);
-    let (tiger_rows_nested, tiger_errors): NestedResult =
+    type NestedResult = (Vec<Vec<TigerFeature>>, Vec<TigerError>);
+    let (tiger_features_nested, tiger_errors): NestedResult =
         tiger_response.into_iter().partition_result();
 
-    finish_response(
+    finish_feature_response(
         lodes_filtered,
-        tiger_rows_nested,
+        tiger_features_nested,
         tiger_errors,
         lodes_response.selected_years,
     )
@@ -207,6 +231,29 @@ pub async fn run_region_with_client(
     dataset: &LodesDataset,
     fallback_policy: FallbackPolicy,
 ) -> Result<LodesTigerResponse, BamcensusError> {
+    run_region_with_options(
+        client,
+        region,
+        agg_geoid_type,
+        wac_segments,
+        dataset,
+        fallback_policy,
+        false,
+    )
+    .await
+}
+
+/// Query a region using the supplied client for LODES and TIGER, including
+/// polygon resolution and optional TIGER DBF attribute retention.
+pub async fn run_region_with_options(
+    client: &RetryClient,
+    region: &RegionFilter,
+    agg_geoid_type: &Option<GeoidType>,
+    wac_segments: &[WacSegment],
+    dataset: &LodesDataset,
+    fallback_policy: FallbackPolicy,
+    keep_tiger_fields: bool,
+) -> Result<LodesTigerResponse, BamcensusError> {
     let RegionFilter::Geometry {
         geometry,
         predicate,
@@ -215,13 +262,14 @@ pub async fn run_region_with_client(
         let RegionFilter::Geoids(geoids) = region else {
             unreachable!()
         };
-        return run_with_client(
+        return run_with_options(
             client,
             geoids,
             agg_geoid_type,
             wac_segments,
             dataset,
             fallback_policy,
+            keep_tiger_fields,
         )
         .await;
     };
@@ -237,12 +285,19 @@ pub async fn run_region_with_client(
         )));
     }
     let builder = TigerResourceBuilder::new(dataset.tiger_year())?;
-    let resolved =
-        spatial_resolver::resolve_polygon(client, &builder, geometry, target, *predicate, None)
-            .await?;
+    let mut resolved = spatial_resolver::resolve_polygon_with_options(
+        client,
+        &builder,
+        geometry,
+        target,
+        *predicate,
+        None,
+        keep_tiger_fields,
+    )
+    .await?;
     let (queries, tiger_errors) = spatial_lodes_queries(dataset, &resolved.matched_geometries);
     if queries.is_empty() {
-        return finish_response(Vec::new(), Vec::new(), tiger_errors, BTreeMap::new());
+        return finish_feature_response(Vec::new(), Vec::new(), tiger_errors, BTreeMap::new());
     }
     let agg = agg_geoid_type.map(|g| (g, bamcensus_core::ops::agg::NumericAggregation::Sum));
     let response = lodes_api::run_wac_with_fallback_and_metadata(
@@ -254,12 +309,19 @@ pub async fn run_region_with_client(
     )
     .await?;
     let rows = crate::ops::join::filter_to_geometries(response.rows, &resolved.matched_geometries);
-    finish_response(
-        rows,
-        vec![resolved.matched_geometries],
-        tiger_errors,
-        response.selected_years,
-    )
+    let features = resolved
+        .matched_geometries
+        .into_iter()
+        .map(|(geoid, geometry)| {
+            let attributes = resolved.matched_attributes.remove(&geoid);
+            TigerFeature {
+                geoid,
+                geometry,
+                attributes,
+            }
+        })
+        .collect();
+    finish_feature_response(rows, vec![features], tiger_errors, response.selected_years)
 }
 
 fn spatial_lodes_queries(
@@ -284,19 +346,43 @@ fn spatial_lodes_queries(
     (queries, errors)
 }
 
+#[cfg(test)]
 fn finish_response(
     lodes_filtered: Vec<(Geoid, Vec<WacValue>)>,
     tiger_rows_nested: Vec<Vec<(Geoid, Geometry<f64>)>>,
     tiger_errors: Vec<TigerError>,
     selected_years: BTreeMap<String, u64>,
 ) -> Result<LodesTigerResponse, BamcensusError> {
+    let features = tiger_rows_nested
+        .into_iter()
+        .map(|group| {
+            group
+                .into_iter()
+                .map(|(geoid, geometry)| TigerFeature {
+                    geoid,
+                    geometry,
+                    attributes: None,
+                })
+                .collect()
+        })
+        .collect();
+    finish_feature_response(lodes_filtered, features, tiger_errors, selected_years)
+}
+
+fn finish_feature_response(
+    lodes_filtered: Vec<(Geoid, Vec<WacValue>)>,
+    tiger_features_nested: Vec<Vec<TigerFeature>>,
+    tiger_errors: Vec<TigerError>,
+    selected_years: BTreeMap<String, u64>,
+) -> Result<LodesTigerResponse, BamcensusError> {
     let (join_dataset, join_errors) =
-        crate::ops::join::dataset_with_geometries(lodes_filtered, tiger_rows_nested)?;
+        crate::ops::join::dataset_with_features(lodes_filtered, tiger_features_nested)?;
     let output_dataset = join_dataset
         .into_iter()
-        .flat_map(|(geoid, geometry, lodes_values)| {
+        .flat_map(|(geoid, geometry, tiger_attributes, lodes_values)| {
             lodes_values.into_iter().map(move |lodes_value| {
                 LodesWacTigerRow::new(geoid.clone(), lodes_value, geometry.clone())
+                    .with_tiger_attributes(tiger_attributes.clone())
             })
         })
         .collect_vec();

@@ -142,8 +142,9 @@ def resolve_geoids(
     spatial_predicate: str = "intersects",
     min_overlap: Optional[float] = None,
     include_geometry: bool = False,
-) -> Union[list[str], gpd.GeoDataFrame]:
-    """Resolve a polygon directly to matching TIGER/Line GEOIDs (or a GeoDataFrame when include_geometry=True)."""
+    keep_tiger_fields: bool = False,
+) -> Union[list[str], pd.DataFrame, gpd.GeoDataFrame]:
+    """Resolve a polygon directly to matching TIGER/Line GEOIDs (or a DataFrame/GeoDataFrame when include_geometry or keep_tiger_fields is True)."""
     polygon_str = _normalize_polygon(polygon)
     result = _require_api().resolve_geoids_python(
         year,
@@ -152,10 +153,15 @@ def resolve_geoids(
         spatial_predicate,
         min_overlap,
         include_geometry,
+        keep_tiger_fields,
     )
-    if not include_geometry:
+    if not include_geometry and not keep_tiger_fields:
         return list(result)
     df = pd.DataFrame.from_records(result)
+    if not include_geometry:
+        if df.empty:
+            return pd.DataFrame({"geoid": pd.Series(dtype="str")})
+        return df
     if not df.empty:
         df["geometry"] = df.geometry.apply(wkt.loads)
     else:

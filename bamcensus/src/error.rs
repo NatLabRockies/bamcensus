@@ -64,6 +64,13 @@ pub enum BamcensusError {
     #[error("geozero error: {0}")]
     Geozero(#[from] geozero::error::GeozeroError),
 
+    #[error("{context}: {source}")]
+    Shapefile {
+        context: String,
+        #[source]
+        source: shapefile::Error,
+    },
+
     #[error("{0}")]
     InvalidCliArgs(String),
 

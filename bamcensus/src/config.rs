@@ -68,6 +68,9 @@ pub struct AcsTigerConfig {
     /// Optional Census API token. If `None`, [`Self::resolve_api_token`] checks `CENSUS_API_TOKEN`.
     #[serde(default)]
     pub api_token: Option<String>,
+    /// Retain all TIGER/Line DBF attributes on each joined row.
+    #[serde(default)]
+    pub keep_tiger_fields: bool,
 }
 
 impl Default for AcsTigerConfig {
@@ -78,6 +81,7 @@ impl Default for AcsTigerConfig {
             acs_resolution: default_acs_resolution(),
             acs_categories: default_acs_categories(),
             api_token: None,
+            keep_tiger_fields: false,
         }
     }
 }
@@ -108,6 +112,7 @@ impl AcsTigerConfig {
             region,
             output_resolution: Some(self.acs_resolution),
             acs_token: self.resolve_api_token(),
+            keep_tiger_fields: self.keep_tiger_fields,
         }
     }
 
@@ -164,6 +169,9 @@ pub struct LodesWacTigerConfig {
     /// WAC job categories/segments to retrieve (defaults to `[WacSegment::C000]`).
     #[serde(default = "default_wac_segments")]
     pub wac_segments: Vec<WacSegment>,
+    /// Retain all TIGER/Line DBF attributes on each joined row.
+    #[serde(default)]
+    pub keep_tiger_fields: bool,
 }
 
 impl Default for LodesWacTigerConfig {
@@ -177,6 +185,7 @@ impl Default for LodesWacTigerConfig {
             year: default_lodes_year(),
             fallback: FallbackPolicy::default(),
             wac_segments: default_wac_segments(),
+            keep_tiger_fields: false,
         }
     }
 }
@@ -211,15 +220,8 @@ impl LodesWacTigerConfig {
         &self,
         region: &RegionFilter,
     ) -> Result<LodesTigerResponse, crate::error::BamcensusError> {
-        let dataset = self.to_dataset();
-        lodes_tiger::run_region(
-            region,
-            &self.data_granularity,
-            &self.wac_segments,
-            &dataset,
-            self.fallback,
-        )
-        .await
+        let client = RetryClient::default();
+        self.run_region_with_client(&client, region).await
     }
 
     /// Runs the LODES WAC + TIGER workflow for an explicit [`RegionFilter`] using the supplied HTTP client.
@@ -229,13 +231,14 @@ impl LodesWacTigerConfig {
         region: &RegionFilter,
     ) -> Result<LodesTigerResponse, crate::error::BamcensusError> {
         let dataset = self.to_dataset();
-        lodes_tiger::run_region_with_client(
+        lodes_tiger::run_region_with_options(
             client,
             region,
             &self.data_granularity,
             &self.wac_segments,
             &dataset,
             self.fallback,
+            self.keep_tiger_fields,
         )
         .await
     }
@@ -370,6 +373,7 @@ mod tests {
             acs_resolution: GeoidType::County,
             acs_categories: vec!["NAME".to_string(), "B01001_001E".to_string()],
             api_token: Some("secret_token".to_string()),
+            keep_tiger_fields: false,
         };
         let region = RegionFilter::Geoids(vec![Geoid::try_from("08").unwrap()]);
         let params = cfg.to_region_query_params(region.clone());

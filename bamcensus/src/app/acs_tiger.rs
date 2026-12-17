@@ -5,7 +5,7 @@ use bamcensus_acs::model::{AcsApiQueryParams, AcsGeoidQuery, AcsType, AcsValue};
 use bamcensus_core::model::identifier::{Geoid, GeoidType};
 use bamcensus_core::model::spatial::RegionFilter;
 use bamcensus_core::ops::http::RetryClient;
-use bamcensus_tiger::model::TigerResourceBuilder;
+use bamcensus_tiger::model::{TigerFeature, TigerResourceBuilder};
 use bamcensus_tiger::ops::{spatial_resolver, tiger_api};
 use bamcensus_tiger::TigerError;
 use geo::Geometry;
@@ -33,6 +33,9 @@ pub struct AcsRegionQueryParams {
     /// Required for polygon queries. For GEOIDs this is the ACS wildcard level.
     pub output_resolution: Option<GeoidType>,
     pub acs_token: Option<String>,
+    /// Retain all TIGER/Line DBF attributes on each joined row.
+    #[serde(default)]
+    pub keep_tiger_fields: bool,
 }
 
 /// runs a query to ACS. the result will include a list of GEOIDs alongside
@@ -97,6 +100,15 @@ pub async fn run_batch_with_client(
     client: &RetryClient,
     queries: &[AcsApiQueryParams],
 ) -> Result<AcsTigerResponse, BamcensusError> {
+    run_batch_with_options(client, queries, false).await
+}
+
+/// Run a batch using the supplied client, optionally retaining all TIGER/Line DBF attributes.
+pub async fn run_batch_with_options(
+    client: &RetryClient,
+    queries: &[AcsApiQueryParams],
+    keep_tiger_fields: bool,
+) -> Result<AcsTigerResponse, BamcensusError> {
     // todo: run tiger downloads for all requested years
     let year = match &queries.iter().map(|q| q.year).unique().collect_vec()[..] {
         [one_year] => Ok(*one_year),
@@ -111,13 +123,14 @@ pub async fn run_batch_with_client(
     // execute TIGER/Lines downloads
     let tiger_uri_builder = TigerResourceBuilder::new(year)?;
     let geoids = &acs_rows.iter().map(|(geoid, _)| geoid).collect_vec();
-    let tiger_response = tiger_api::run(client, &tiger_uri_builder, geoids).await?;
+    let tiger_response =
+        tiger_api::run_with_options(client, &tiger_uri_builder, geoids, keep_tiger_fields).await?;
 
-    type NestedResult = (Vec<Vec<(Geoid, Geometry<f64>)>>, Vec<TigerError>);
-    let (tiger_rows_nested, tiger_errors): NestedResult =
+    type NestedResult = (Vec<Vec<TigerFeature>>, Vec<TigerError>);
+    let (tiger_features_nested, tiger_errors): NestedResult =
         tiger_response.into_iter().partition_result();
 
-    finish_response(acs_rows, tiger_rows_nested, tiger_errors)
+    finish_feature_response(acs_rows, tiger_features_nested, tiger_errors)
 }
 
 /// Query ACS for an explicit GEOID selection or for whole geographies matching
@@ -147,7 +160,12 @@ pub async fn run_region_with_client(
                     .map(|geoid| AcsGeoidQuery::new(Some(geoid.clone()), params.output_resolution))
                     .collect::<Result<Vec<_>, _>>()?
             };
-            run_batch_with_client(client, &acs_query_params(params, queries)).await
+            run_batch_with_options(
+                client,
+                &acs_query_params(params, queries),
+                params.keep_tiger_fields,
+            )
+            .await
         }
         RegionFilter::Geometry {
             geometry,
@@ -164,17 +182,35 @@ pub async fn run_region_with_client(
                 ));
             }
             let builder = TigerResourceBuilder::new(params.year)?;
-            let resolved = spatial_resolver::resolve_polygon(
-                client, &builder, geometry, target, *predicate, None,
+            let mut resolved = spatial_resolver::resolve_polygon_with_options(
+                client,
+                &builder,
+                geometry,
+                target,
+                *predicate,
+                None,
+                params.keep_tiger_fields,
             )
             .await?;
             if resolved.matched_geometries.is_empty() {
-                return finish_response(Vec::new(), Vec::new(), Vec::new());
+                return finish_feature_response(Vec::new(), Vec::new(), Vec::new());
             }
             let queries = spatial_acs_queries(target, &resolved.matched_geometries)?;
             let rows = acs_api::batch_run(client, &acs_query_params(params, queries)).await?;
             let rows = crate::ops::join::filter_to_geometries(rows, &resolved.matched_geometries);
-            finish_response(rows, vec![resolved.matched_geometries], Vec::new())
+            let features = resolved
+                .matched_geometries
+                .into_iter()
+                .map(|(geoid, geometry)| {
+                    let attributes = resolved.matched_attributes.remove(&geoid);
+                    TigerFeature {
+                        geoid,
+                        geometry,
+                        attributes,
+                    }
+                })
+                .collect();
+            finish_feature_response(rows, vec![features], Vec::new())
         }
     }
 }
@@ -237,19 +273,42 @@ fn spatial_acs_queries(
         .collect()
 }
 
+#[cfg(test)]
 fn finish_response(
     acs_rows: Vec<(Geoid, Vec<AcsValue>)>,
     tiger_rows_nested: Vec<Vec<(Geoid, Geometry<f64>)>>,
     tiger_errors: Vec<TigerError>,
 ) -> Result<AcsTigerResponse, BamcensusError> {
+    let features = tiger_rows_nested
+        .into_iter()
+        .map(|group| {
+            group
+                .into_iter()
+                .map(|(geoid, geometry)| TigerFeature {
+                    geoid,
+                    geometry,
+                    attributes: None,
+                })
+                .collect()
+        })
+        .collect();
+    finish_feature_response(acs_rows, features, tiger_errors)
+}
+
+fn finish_feature_response(
+    acs_rows: Vec<(Geoid, Vec<AcsValue>)>,
+    tiger_features_nested: Vec<Vec<TigerFeature>>,
+    tiger_errors: Vec<TigerError>,
+) -> Result<AcsTigerResponse, BamcensusError> {
     let (join_dataset, join_errors) =
-        crate::ops::join::dataset_with_geometries(acs_rows, tiger_rows_nested)?;
+        crate::ops::join::dataset_with_features(acs_rows, tiger_features_nested)?;
     let output_dataset = join_dataset
         .into_iter()
-        .flat_map(|(geoid, geometry, acs_values)| {
-            acs_values
-                .into_iter()
-                .map(move |acs_value| AcsTigerRow::new(geoid.clone(), acs_value, geometry.clone()))
+        .flat_map(|(geoid, geometry, tiger_attributes, acs_values)| {
+            acs_values.into_iter().map(move |acs_value| {
+                AcsTigerRow::new(geoid.clone(), acs_value, geometry.clone())
+                    .with_tiger_attributes(tiger_attributes.clone())
+            })
         })
         .collect_vec();
 
@@ -365,6 +424,7 @@ mod tests {
             region,
             output_resolution: None,
             acs_token: None,
+            keep_tiger_fields: false,
         };
         assert!(run_region(&params)
             .await

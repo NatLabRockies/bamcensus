@@ -1,6 +1,7 @@
 use crate::error::TigerError;
-use crate::model::TigerResource;
-use crate::model::TigerResourceBuilder;
+use crate::model::{
+    TigerAttributes, TigerFeature, TigerFieldValue, TigerResource, TigerResourceBuilder,
+};
 use bamcensus_core::model::identifier::Geoid;
 use bamcensus_core::model::identifier::GeoidType;
 use bamcensus_core::ops::http::{RetryClient, TransientError};
@@ -36,6 +37,28 @@ pub async fn run(
     builder: &TigerResourceBuilder,
     geoids: &[&Geoid],
 ) -> Result<Vec<Result<Vec<(Geoid, Geometry)>, TigerError>>, TigerError> {
+    let results = run_with_options(client, builder, geoids, false).await?;
+    Ok(results
+        .into_iter()
+        .map(|res| {
+            res.map(|features| {
+                features
+                    .into_iter()
+                    .map(|f| (f.geoid, f.geometry))
+                    .collect()
+            })
+        })
+        .collect())
+}
+
+/// Runs TIGER/Lines downloads for the target geoids, optionally retaining all
+/// DBF attributes from each matched feature.
+pub async fn run_with_options(
+    client: &RetryClient,
+    builder: &TigerResourceBuilder,
+    geoids: &[&Geoid],
+    keep_tiger_fields: bool,
+) -> Result<Vec<Result<Vec<TigerFeature>, TigerError>>, TigerError> {
     let uris = builder.create_resources(geoids)?;
     let lookup = geoids.iter().collect::<HashSet<_>>();
 
@@ -52,13 +75,22 @@ pub async fn run(
         let lookup = &lookup;
         let pb = pb.clone();
         async move {
-            let result = read_resource(client, &tiger, |geoid, geometry| {
-                if lookup.contains(&&geoid) {
-                    Ok(Some((geoid, geometry)))
-                } else {
-                    Ok(None)
-                }
-            })
+            let result = read_resource(
+                client,
+                &tiger,
+                keep_tiger_fields,
+                |geoid, geometry, attributes| {
+                    if lookup.contains(&&geoid) {
+                        Ok(Some(TigerFeature {
+                            geoid,
+                            geometry,
+                            attributes,
+                        }))
+                    } else {
+                        Ok(None)
+                    }
+                },
+            )
             .await?;
 
             // update progress bar
@@ -84,10 +116,11 @@ pub async fn run(
 pub(crate) async fn read_resource<T, F>(
     client: &RetryClient,
     resource: &TigerResource,
+    keep_tiger_fields: bool,
     select: F,
 ) -> Result<Vec<T>, TigerError>
 where
-    F: FnMut(Geoid, Geometry<f64>) -> Result<Option<T>, TigerError>,
+    F: FnMut(Geoid, Geometry<f64>, Option<TigerAttributes>) -> Result<Option<T>, TigerError>,
 {
     let file = get_or_download_tiger_zip(client, &resource.uri).await?;
     let mut archive = ZipArchive::new(file).map_err(|source| TigerError::Zip {
@@ -110,7 +143,7 @@ where
             source,
         })?;
 
-    let mut collector = TigerFeatureCollector::new(resource.geoid_type, select);
+    let mut collector = TigerFeatureCollector::new(resource.geoid_type, keep_tiger_fields, select);
     let mut shp_err = None;
     {
         let iter =
@@ -257,24 +290,28 @@ const GEOID_COLUMN_NAMES: [&str; 3] = ["GEOID", "GEOID20", "GEOID10"];
 
 struct TigerFeatureCollector<T, F> {
     geoid_type: GeoidType,
+    keep_tiger_fields: bool,
     select: F,
     geo_writer: GeoWriter,
     best_geoid_rank: Option<usize>,
     geoid_field: Option<String>,
     geoid_value: Option<Result<String, String>>,
+    attributes: Option<TigerAttributes>,
     results: Vec<T>,
     error: Option<TigerError>,
 }
 
 impl<T, F> TigerFeatureCollector<T, F> {
-    fn new(geoid_type: GeoidType, select: F) -> Self {
+    fn new(geoid_type: GeoidType, keep_tiger_fields: bool, select: F) -> Self {
         Self {
             geoid_type,
+            keep_tiger_fields,
             select,
             geo_writer: GeoWriter::new(),
             best_geoid_rank: None,
             geoid_field: None,
             geoid_value: None,
+            attributes: None,
             results: Vec::new(),
             error: None,
         }
@@ -386,19 +423,27 @@ impl<T, F> PropertyProcessor for TigerFeatureCollector<T, F> {
                 });
             }
         }
+        if let Some(attrs) = self.attributes.as_mut() {
+            attrs.insert(name.to_string(), TigerFieldValue::from(value));
+        }
         Ok(false)
     }
 }
 
 impl<T, F> FeatureProcessor for TigerFeatureCollector<T, F>
 where
-    F: FnMut(Geoid, Geometry<f64>) -> Result<Option<T>, TigerError>,
+    F: FnMut(Geoid, Geometry<f64>, Option<TigerAttributes>) -> Result<Option<T>, TigerError>,
 {
     fn feature_begin(&mut self, _idx: u64) -> geozero::error::Result<()> {
         let _ = self.geo_writer.take_geometry();
         self.best_geoid_rank = None;
         self.geoid_field = None;
         self.geoid_value = None;
+        self.attributes = if self.keep_tiger_fields {
+            Some(TigerAttributes::new())
+        } else {
+            None
+        };
         Ok(())
     }
 
@@ -417,7 +462,8 @@ where
         let Some(geometry) = self.geo_writer.take_geometry() else {
             return Err(GeozeroError::GeometryFormat);
         };
-        match (self.select)(geoid, geometry) {
+        let attributes = self.attributes.take();
+        match (self.select)(geoid, geometry, attributes) {
             Ok(Some(selected)) => self.results.push(selected),
             Ok(None) => {}
             Err(err) => {
@@ -761,5 +807,114 @@ mod tests {
         let result = get_or_download_cached(&client, &uri, &cache).await;
         assert!(matches!(result, Err(TigerError::HttpMiddleware { .. })));
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn read_resource_retains_all_dbf_fields_when_requested() {
+        use geo::{polygon, Polygon};
+        use shapefile::dbase::{FieldValue, Record, TableWriterBuilder};
+
+        let dir = tempfile::tempdir().unwrap();
+        let shp_path = dir.path().join("county.shp");
+        let fields = TableWriterBuilder::new()
+            .add_character_field("GEOID".try_into().unwrap(), 16)
+            .add_character_field("NAME".try_into().unwrap(), 32)
+            .add_numeric_field("ALAND".try_into().unwrap(), 14, 0);
+        {
+            let mut writer = shapefile::Writer::from_path(&shp_path, fields).unwrap();
+            let mut record = Record::default();
+            record.insert(
+                "GEOID".to_string(),
+                FieldValue::Character(Some("08031".to_string())),
+            );
+            record.insert(
+                "NAME".to_string(),
+                FieldValue::Character(Some("Denver".to_string())),
+            );
+            record.insert(
+                "ALAND".to_string(),
+                FieldValue::Numeric(Some(397_000_000.0)),
+            );
+            let poly: Polygon<f64> = polygon![
+                (x: -105.0, y: 39.0),
+                (x: -104.0, y: 39.0),
+                (x: -104.0, y: 40.0),
+                (x: -105.0, y: 39.0),
+            ];
+            writer
+                .write_shape_and_record(&shapefile::Polygon::from(poly), &record)
+                .unwrap();
+        }
+
+        let mut zip_buf = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for ext in ["shp", "dbf"] {
+            zip_buf
+                .start_file(format!("county.{ext}"), SimpleFileOptions::default())
+                .unwrap();
+            zip_buf
+                .write_all(&fs::read(shp_path.with_extension(ext)).unwrap())
+                .unwrap();
+        }
+        let body = zip_buf.finish().unwrap().into_inner();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let uri = format!(
+            "http://{}/tiger-fields-test-{}.zip",
+            listener.local_addr().unwrap(),
+            std::process::id()
+        );
+        let server = tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut reader = BufReader::new(&mut socket);
+                let mut line = String::new();
+                loop {
+                    line.clear();
+                    if reader.read_line(&mut line).await.unwrap() == 0 || line == "\r\n" {
+                        break;
+                    }
+                }
+                let headers = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                socket.write_all(headers.as_bytes()).await.unwrap();
+                socket.write_all(&body).await.unwrap();
+            }
+        });
+        let resource = TigerResource::new(uri.clone(), GeoidType::County, None);
+        let client = RetryClient::default();
+
+        let without_attrs = read_resource(&client, &resource, false, |geoid, geom, attrs| {
+            Ok(Some((geoid, geom, attrs)))
+        })
+        .await
+        .unwrap();
+        assert_eq!(without_attrs.len(), 1);
+        assert!(without_attrs[0].2.is_none());
+
+        let with_attrs = read_resource(&client, &resource, true, |geoid, geom, attrs| {
+            Ok(Some((geoid, geom, attrs)))
+        })
+        .await
+        .unwrap();
+        assert_eq!(with_attrs.len(), 1);
+        let attrs = with_attrs[0].2.as_ref().unwrap();
+        assert_eq!(
+            attrs.get("GEOID"),
+            Some(&TigerFieldValue::String("08031".to_string()))
+        );
+        assert_eq!(
+            attrs.get("NAME"),
+            Some(&TigerFieldValue::String("Denver".to_string()))
+        );
+        assert_eq!(
+            attrs.get("ALAND"),
+            Some(&TigerFieldValue::Float(397_000_000.0))
+        );
+
+        server.abort();
+        if let Some(cache_path) = tiger_cache_path(&uri) {
+            let _ = fs::remove_file(cache_path);
+        }
     }
 }

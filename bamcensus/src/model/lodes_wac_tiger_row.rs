@@ -1,5 +1,6 @@
 use bamcensus_core::model::identifier::{Geoid, HasGeoidString};
 use bamcensus_lehd::model::WacValue;
+use bamcensus_tiger::model::TigerAttributes;
 use geo::Geometry;
 use geozero::ToWkt;
 use serde::{Deserialize, Serialize};
@@ -10,6 +11,8 @@ pub struct LodesWacTigerRow {
     pub geoid: Geoid,
     pub value: WacValue,
     pub geometry: Geometry,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tiger_attributes: Option<TigerAttributes>,
 }
 
 impl LodesWacTigerRow {
@@ -18,7 +21,13 @@ impl LodesWacTigerRow {
             geoid,
             value,
             geometry,
+            tiger_attributes: None,
         }
+    }
+
+    pub fn with_tiger_attributes(mut self, tiger_attributes: Option<TigerAttributes>) -> Self {
+        self.tiger_attributes = tiger_attributes;
+        self
     }
 }
 
