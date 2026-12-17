@@ -169,5 +169,14 @@ mod tests {
             classify_bamcensus_err(&BamcensusError::Acs(Box::new(AcsError::MalformedHeader))),
             PyErrorKind::Runtime
         );
+        if let Err(source) = serde_json::from_str::<serde_json::Value>("{") {
+            assert_eq!(
+                classify_acs_err(&AcsError::JsonParse {
+                    url: "https://example.com".to_string(),
+                    source,
+                }),
+                PyErrorKind::Runtime
+            );
+        }
     }
 }
