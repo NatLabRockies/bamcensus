@@ -1,10 +1,14 @@
 //! BAMCENSUS
 //!
 //! Rust API for the Behavior and Advanced Mobility Census dataset aggregator.
+#![cfg_attr(test, allow(clippy::panic))]
 pub mod app;
 pub mod config;
+pub mod error;
 pub mod model;
 pub mod ops;
+
+pub use error::{BamcensusError, JoinError};
 
 #[cfg(all(test, feature = "schemars"))]
 mod schemars_tests {

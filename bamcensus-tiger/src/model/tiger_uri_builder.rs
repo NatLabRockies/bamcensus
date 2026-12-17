@@ -1,4 +1,5 @@
 use super::TigerResource;
+use crate::error::TigerError;
 use bamcensus_core::model::identifier::{Geoid, GeoidType, HasGeoidString};
 use std::{collections::HashSet, fmt::Display};
 
@@ -45,19 +46,19 @@ impl Display for TigerResourceBuilder {
 impl TigerResourceBuilder {
     pub const TIGER_BASE_URL: &'static str = "https://www2.census.gov/geo/tiger";
 
-    pub fn new(year: u64) -> Result<TigerResourceBuilder, String> {
+    pub fn new(year: u64) -> Result<TigerResourceBuilder, TigerError> {
         match year {
             2010 => Ok(TigerResourceBuilder::Tiger2010),
             y if 2010 < y && y < 2020 => Ok(TigerResourceBuilder::Tiger2010Format { year }),
             y if 2020 <= y => Ok(TigerResourceBuilder::Tiger2020Format { year }),
-            _ => Err(format!("unsupported TIGER year {year}")),
+            _ => Err(TigerError::UnsupportedYear { year }),
         }
     }
 
     /// batch operation that only returns the unique set of TigerUris required to cover
     /// the provided set of Geoids. this is the public API since we should only be
     /// downloading each file once. for details on implementation, see `create_resource`.
-    pub fn create_resources(&self, geoids: &[&Geoid]) -> Result<Vec<TigerResource>, String> {
+    pub fn create_resources(&self, geoids: &[&Geoid]) -> Result<Vec<TigerResource>, TigerError> {
         let mut unique_uris: HashSet<TigerResource> = HashSet::new();
         for geoid in geoids {
             let uri = self.create_resource(geoid)?;
@@ -100,7 +101,7 @@ impl TigerResourceBuilder {
     /// );
     /// assert_eq!(uri, expected);
     /// ```
-    pub fn create_resource(&self, geoid: &Geoid) -> Result<TigerResource, String> {
+    pub fn create_resource(&self, geoid: &Geoid) -> Result<TigerResource, TigerError> {
         let suffix: String = match (self, geoid) {
             //// ~~~~ 2010 ~~~~ ////
             // 2010 has two versions, one in 2000 format, one in 2010 format

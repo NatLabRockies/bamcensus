@@ -1,3 +1,4 @@
+use crate::error::AcsError;
 use crate::model::AcsValue;
 use bamcensus_core::{
     model::identifier::{Geoid, GeoidType},
@@ -51,21 +52,21 @@ pub fn aggregate_acs(
     rows: &[(Geoid, Vec<AcsValue>)],
     target: GeoidType,
     agg: NumericAggregation,
-) -> Result<Vec<(Geoid, Vec<AcsValue>)>, String> {
+) -> Result<Vec<(Geoid, Vec<AcsValue>)>, AcsError> {
     // aggregate Geoids
     let (geoid_oks, geoid_errs): (Vec<(Geoid, &Vec<AcsValue>)>, Vec<String>) = rows
         .iter()
         .map(|(geoid, values)| {
-            let trunc_geoid = geoid.truncate_geoid_to_type(&target)?;
+            let trunc_geoid = geoid
+                .truncate_geoid_to_type(&target)
+                .map_err(|e| e.to_string())?;
             Ok((trunc_geoid, values))
         })
         .partition_result();
 
     if !geoid_errs.is_empty() {
-        let msg = geoid_errs.into_iter().unique().take(5).join("\n");
-        return Err(format!(
-            "errors during aggregation. first 5 unique errors: \n{msg}"
-        ));
+        let summary = geoid_errs.into_iter().unique().take(5).join("\n");
+        return Err(AcsError::AggregationErrors { summary });
     }
 
     let mut geoids_grouped = vec![];
@@ -82,15 +83,21 @@ pub fn aggregate_acs(
             let xs = values.into_iter().chunk_by(|v| v.name.clone());
             let mut agg_values = vec![];
             for (name, values) in &xs {
-                let values = values.map(|v| {
-                  v.value.as_f64().ok_or_else(|| format!("ACS value for {} is not numeric (found {}) but user requested aggregation", name, v.value))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
+                let values = values
+                    .map(|v| {
+                        v.value
+                            .as_f64()
+                            .ok_or_else(|| AcsError::NonNumericAggregationValue {
+                                name: name.clone(),
+                                value: v.value.clone(),
+                            })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
                 let aggregated = agg.aggregate(&mut values.into_iter());
                 agg_values.push(AcsValue::new(name, json![aggregated]));
             }
             Ok((geoid, agg_values))
         })
-        .collect::<Result<Vec<_>, String>>()?;
+        .collect::<Result<Vec<_>, AcsError>>()?;
     Ok(reduced)
 }

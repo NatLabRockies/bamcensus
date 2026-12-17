@@ -51,7 +51,7 @@ pub enum WacSegment {
 }
 
 impl TryFrom<&str> for WacSegment {
-    type Error = String;
+    type Error = crate::error::LehdError;
 
     fn try_from(value: &str) -> Result<Self, Self::Error> {
         match value {
@@ -96,7 +96,9 @@ impl TryFrom<&str> for WacSegment {
             "CD04" => Ok(Self::CD04),
             "CS01" => Ok(Self::CS01),
             "CS02" => Ok(Self::CS02),
-            _ => Err(format!("unknown WAC Segment {value}")),
+            _ => Err(crate::error::LehdError::UnknownWacSegment {
+                value: value.to_string(),
+            }),
         }
     }
 }

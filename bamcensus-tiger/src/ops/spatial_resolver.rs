@@ -1,5 +1,7 @@
+use crate::error::TigerError;
 use crate::model::{TigerResource, TigerResourceBuilder};
 use crate::ops::tiger_api::{get_geoid_from_record, read_resource};
+use bamcensus_core::error::SpatialError;
 use bamcensus_core::model::identifier::{fips, Geoid, GeoidType, HasGeoidString};
 use bamcensus_core::model::spatial::{RegionFilter, SpatialPredicate};
 use bamcensus_core::ops::http::RetryClient;
@@ -12,7 +14,7 @@ use std::collections::HashSet;
 use std::num::NonZeroUsize;
 
 /// Default maximum number of concurrent TIGER/Line archive downloads.
-pub const DEFAULT_MAX_CONCURRENCY: NonZeroUsize = NonZeroUsize::new(8).unwrap();
+pub const DEFAULT_MAX_CONCURRENCY: NonZeroUsize = NonZeroUsize::MIN.saturating_add(7);
 
 /// Geometries selected at the requested level and conservative parent GEOIDs
 /// suitable for broader data queries.
@@ -37,34 +39,27 @@ pub async fn resolve_polygon(
     target_type: GeoidType,
     predicate: SpatialPredicate,
     max_concurrency: Option<NonZeroUsize>,
-) -> Result<ResolvedRegion, String> {
+) -> Result<ResolvedRegion, TigerError> {
     let max_concurrency = max_concurrency.unwrap_or(DEFAULT_MAX_CONCURRENCY);
     predicate.validate()?;
     let polygons = RegionFilter::normalize_polygonal_geometry(query_geom.clone())?.0;
     for polygon in &polygons {
         if polygon.unsigned_area() <= 0.0 {
-            return Err("query polygon must have positive area".to_string());
+            return Err(TigerError::NonPositivePolygonArea);
         }
         for ring in std::iter::once(polygon.exterior()).chain(polygon.interiors()) {
             if ring.0.windows(2).any(|p| (p[0].x - p[1].x).abs() > 180.0) {
-                return Err(
-                    "query polygon crosses the antimeridian; split it at 180 degrees first"
-                        .to_string(),
-                );
+                return Err(TigerError::AntimeridianCrossing);
             }
         }
     }
     // Union the components so overlapping input features represent a single region.
     let mut parts = polygons.into_iter();
-    let mut query = MultiPolygon(vec![parts
-        .next()
-        .ok_or("query geometry must not be empty")?]);
+    let mut query = MultiPolygon(vec![parts.next().ok_or(SpatialError::EmptyGeometry)?]);
     for polygon in parts {
         query = query.union(&MultiPolygon(vec![polygon]));
     }
-    let bounds = query
-        .bounding_rect()
-        .ok_or("query geometry must not be empty")?;
+    let bounds = query.bounding_rect().ok_or(SpatialError::EmptyGeometry)?;
 
     let states = if matches!(builder, TigerResourceBuilder::Tiger2010)
         || target_type == GeoidType::Place
@@ -150,7 +145,7 @@ pub async fn resolve_geoids(
     target_type: GeoidType,
     predicate: SpatialPredicate,
     max_concurrency: Option<NonZeroUsize>,
-) -> Result<Vec<Geoid>, String> {
+) -> Result<Vec<Geoid>, TigerError> {
     Ok(resolve_polygon(
         client,
         builder,
@@ -178,7 +173,7 @@ fn resources_for(
     builder: &TigerResourceBuilder,
     target: GeoidType,
     parents: &[Geoid],
-) -> Result<Vec<TigerResource>, String> {
+) -> Result<Vec<TigerResource>, TigerError> {
     let mut resources = HashSet::new();
     for parent in parents {
         let state = parent.state_fips();
@@ -218,7 +213,7 @@ async fn load_resources(
     bounds: Rect<f64>,
     predicate: Option<SpatialPredicate>,
     max_concurrency: NonZeroUsize,
-) -> Result<Vec<(Geoid, Geometry<f64>)>, String> {
+) -> Result<Vec<(Geoid, Geometry<f64>)>, TigerError> {
     let rows = stream::iter(resources.into_iter().map(|resource| async move {
         read_resource(client, &resource, |shape, record| {
             let shape_bounds = shape_bounds(&shape)?;
@@ -226,9 +221,11 @@ async fn load_resources(
                 return Ok(None);
             }
             let geoid = get_geoid_from_record(&record, &resource.geoid_type)?;
-            let geometry: Geometry<f64> = shape
-                .try_into()
-                .map_err(|e| format!("cannot convert TIGER geometry for {geoid}: {e}"))?;
+            let geometry: Geometry<f64> =
+                shape.try_into().map_err(|source| TigerError::Shapefile {
+                    context: format!("cannot convert TIGER geometry for {geoid}"),
+                    source,
+                })?;
             if let Some(predicate) = predicate {
                 if !matches_predicate(query, &geometry, predicate)? {
                     return Ok(None);
@@ -237,7 +234,10 @@ async fn load_resources(
             Ok(Some((geoid, geometry)))
         })
         .await
-        .map_err(|e| format!("{}: {e}", resource.uri))
+        .map_err(|source| TigerError::Resource {
+            uri: resource.uri,
+            source: Box::new(source),
+        })
     }))
     .buffer_unordered(max_concurrency.get())
     .try_collect::<Vec<_>>()
@@ -247,12 +247,12 @@ async fn load_resources(
     Ok(rows)
 }
 
-fn shape_bounds(shape: &Shape) -> Result<Rect<f64>, String> {
+fn shape_bounds(shape: &Shape) -> Result<Rect<f64>, TigerError> {
     let (x, y) = match shape {
         Shape::Polygon(p) => (p.bbox().x_range(), p.bbox().y_range()),
         Shape::PolygonM(p) => (p.bbox().x_range(), p.bbox().y_range()),
         Shape::PolygonZ(p) => (p.bbox().x_range(), p.bbox().y_range()),
-        _ => return Err("TIGER record does not contain a polygon".to_string()),
+        _ => return Err(TigerError::NonPolygonalRecord),
     };
     Ok(Rect::new((x[0], y[0]), (x[1], y[1])))
 }
@@ -261,25 +261,23 @@ fn matches_predicate(
     query: &MultiPolygon<f64>,
     geometry: &Geometry<f64>,
     predicate: SpatialPredicate,
-) -> Result<bool, String> {
+) -> Result<bool, TigerError> {
     let candidate = match geometry {
         Geometry::Polygon(p) => Cow::Owned(MultiPolygon(vec![p.clone()])),
         Geometry::MultiPolygon(p) => Cow::Borrowed(p),
-        _ => return Err("TIGER geometry is not polygonal".to_string()),
+        _ => return Err(TigerError::NonPolygonalGeometry),
     };
     Ok(match predicate {
         SpatialPredicate::Intersects => query.intersects(candidate.as_ref()),
         SpatialPredicate::CentroidWithin => {
-            let centroid = candidate
-                .centroid()
-                .ok_or("TIGER geometry has no centroid")?;
+            let centroid = candidate.centroid().ok_or(TigerError::MissingCentroid)?;
             query.contains(&centroid)
         }
         SpatialPredicate::Within => candidate.relate(query).is_coveredby(),
         SpatialPredicate::AreaOverlap { min_fraction } => {
             let area = candidate.unsigned_area();
             if area <= 0.0 || !area.is_finite() {
-                return Err("TIGER geometry has zero or invalid area".to_string());
+                return Err(TigerError::InvalidGeometryArea);
             }
             candidate.intersection(query).unsigned_area() / area >= min_fraction
         }

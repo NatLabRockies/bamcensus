@@ -1,3 +1,4 @@
+use crate::error::LehdError;
 use crate::model::{WacSegment, WacValue};
 use bamcensus_core::{
     model::identifier::{Geoid, GeoidType},
@@ -51,7 +52,7 @@ pub fn aggregate_lodes_wac(
     rows: &[(Geoid, Vec<WacValue>)],
     target: GeoidType,
     agg: NumericAggregation,
-) -> Result<Vec<(Geoid, Vec<WacValue>)>, String> {
+) -> Result<Vec<(Geoid, Vec<WacValue>)>, LehdError> {
     if target == GeoidType::Block {
         // LODES data is stored at the block level, this is a no-op
         return Ok(rows.to_vec());
@@ -61,16 +62,16 @@ pub fn aggregate_lodes_wac(
     let (geoid_oks, geoid_errs): (Vec<(Geoid, &Vec<WacValue>)>, Vec<String>) = rows
         .iter()
         .map(|(geoid, values)| {
-            let trunc_geoid = geoid.truncate_geoid_to_type(&target)?;
+            let trunc_geoid = geoid
+                .truncate_geoid_to_type(&target)
+                .map_err(|e| e.to_string())?;
             Ok((trunc_geoid, values))
         })
         .partition_result();
 
     if !geoid_errs.is_empty() {
-        let msg = geoid_errs.into_iter().unique().take(5).join("\n");
-        return Err(format!(
-            "errors during aggregation. first 5 unique errors: \n{msg}"
-        ));
+        let summary = geoid_errs.into_iter().unique().take(5).join("\n");
+        return Err(LehdError::AggregationErrors { summary });
     }
 
     // nested groupby operation collected into a hashmap
@@ -80,9 +81,7 @@ pub fn aggregate_lodes_wac(
     let pb1_builder = kdam::BarBuilder::default()
         .total(n_geoid_oks)
         .desc(group_iter_desc);
-    let mut pb1 = pb1_builder
-        .build()
-        .map_err(|e| format!("error building progress bar: {e}"))?;
+    let mut pb1 = pb1_builder.build().map_err(LehdError::ProgressBar)?;
 
     for (geoid, values) in geoid_oks.into_iter() {
         for wac in values.iter() {
@@ -103,7 +102,7 @@ pub fn aggregate_lodes_wac(
             }
         }
         pb1.update(1)
-            .map_err(|e| format!("error updating progress bar: {e}"))?;
+            .map_err(|e| LehdError::ProgressBar(format!("error updating progress bar: {e}")))?;
     }
     eprintln!();
 
@@ -113,10 +112,8 @@ pub fn aggregate_lodes_wac(
     let pb2_builder = kdam::BarBuilder::default()
         .total(n_grouped)
         .desc(reduce_desc);
-    let mut pb2 = pb2_builder
-        .build()
-        .map_err(|e| format!("error building progress bar: {e}"))?;
-    let output: Result<Vec<(Geoid, Vec<WacValue>)>, String> = grouped
+    let mut pb2 = pb2_builder.build().map_err(LehdError::ProgressBar)?;
+    let output: Result<Vec<(Geoid, Vec<WacValue>)>, LehdError> = grouped
         .into_iter()
         .map(|(geoid, map)| {
             let values = map
@@ -128,7 +125,7 @@ pub fn aggregate_lodes_wac(
                 })
                 .collect_vec();
             pb2.update(1)
-                .map_err(|e| format!("error updating progress bar: {e}"))?;
+                .map_err(|e| LehdError::ProgressBar(format!("error updating progress bar: {e}")))?;
             Ok((geoid, values))
         })
         .collect::<Result<Vec<_>, _>>();

@@ -1,3 +1,4 @@
+use crate::error::AcsError;
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 use std::fmt::Display;
@@ -37,13 +38,13 @@ impl AcsType {
 }
 
 impl TryFrom<u64> for AcsType {
-    type Error = String;
+    type Error = AcsError;
 
     fn try_from(value: u64) -> Result<Self, Self::Error> {
         match value {
             1 => Ok(AcsType::OneYear),
             5 => Ok(AcsType::FiveYear),
-            _ => Err(format!("unknown acs type {value}")),
+            _ => Err(AcsError::UnknownAcsType { value }),
         }
     }
 }

@@ -1,3 +1,4 @@
+use crate::error::{BamcensusError, JoinError};
 use crate::model::acs_tiger_row::AcsTigerRow;
 use bamcensus_acs::api::acs_api;
 use bamcensus_acs::model::{AcsApiQueryParams, AcsGeoidQuery, AcsType, AcsValue};
@@ -6,14 +7,15 @@ use bamcensus_core::model::spatial::RegionFilter;
 use bamcensus_core::ops::http::RetryClient;
 use bamcensus_tiger::model::TigerResourceBuilder;
 use bamcensus_tiger::ops::{spatial_resolver, tiger_api};
+use bamcensus_tiger::TigerError;
 use geo::Geometry;
 use itertools::Itertools;
 use serde::{Deserialize, Serialize};
 
 pub struct AcsTigerResponse {
     pub join_dataset: Vec<AcsTigerRow>,
-    pub tiger_errors: Vec<String>,
-    pub join_errors: Vec<String>,
+    pub tiger_errors: Vec<TigerError>,
+    pub join_errors: Vec<JoinError>,
 }
 
 /// Parameters for querying ACS by GEOIDs or a polygonal region.
@@ -73,7 +75,7 @@ pub struct AcsRegionQueryParams {
 /// }
 /// # })
 /// ```
-pub async fn run(query: &AcsApiQueryParams) -> Result<AcsTigerResponse, String> {
+pub async fn run(query: &AcsApiQueryParams) -> Result<AcsTigerResponse, BamcensusError> {
     run_batch(std::slice::from_ref(query)).await
 }
 
@@ -81,11 +83,11 @@ pub async fn run(query: &AcsApiQueryParams) -> Result<AcsTigerResponse, String> 
 pub async fn run_with_client(
     client: &RetryClient,
     query: &AcsApiQueryParams,
-) -> Result<AcsTigerResponse, String> {
+) -> Result<AcsTigerResponse, BamcensusError> {
     run_batch_with_client(client, std::slice::from_ref(query)).await
 }
 
-pub async fn run_batch(queries: &[AcsApiQueryParams]) -> Result<AcsTigerResponse, String> {
+pub async fn run_batch(queries: &[AcsApiQueryParams]) -> Result<AcsTigerResponse, BamcensusError> {
     let client = RetryClient::default();
     run_batch_with_client(&client, queries).await
 }
@@ -94,14 +96,14 @@ pub async fn run_batch(queries: &[AcsApiQueryParams]) -> Result<AcsTigerResponse
 pub async fn run_batch_with_client(
     client: &RetryClient,
     queries: &[AcsApiQueryParams],
-) -> Result<AcsTigerResponse, String> {
+) -> Result<AcsTigerResponse, BamcensusError> {
     // todo: run tiger downloads for all requested years
     let year = match &queries.iter().map(|q| q.year).unique().collect_vec()[..] {
         [one_year] => Ok(*one_year),
-        years => Err(format!(
+        years => Err(BamcensusError::UnsupportedQuery(format!(
             "acs.run_batch with queries should be run with one matching year for optimal geometry downloads, but found the following years: [{}]",
             years.iter().map(|y| format!("{y}")).join(",")
-        )),
+        ))),
     }?;
 
     let acs_rows = acs_api::batch_run(client, queries).await?;
@@ -111,7 +113,7 @@ pub async fn run_batch_with_client(
     let geoids = &acs_rows.iter().map(|(geoid, _)| geoid).collect_vec();
     let tiger_response = tiger_api::run(client, &tiger_uri_builder, geoids).await?;
 
-    type NestedResult = (Vec<Vec<(Geoid, Geometry<f64>)>>, Vec<String>);
+    type NestedResult = (Vec<Vec<(Geoid, Geometry<f64>)>>, Vec<TigerError>);
     let (tiger_rows_nested, tiger_errors): NestedResult =
         tiger_response.into_iter().partition_result();
 
@@ -124,7 +126,7 @@ pub async fn run_batch_with_client(
 /// The returned values cover each selected geography in full, not only the
 /// portion inside the polygon. TIGER spatial calculations are planar; see
 /// [`spatial_resolver::resolve_polygon`] for their CRS and geometry requirements.
-pub async fn run_region(params: &AcsRegionQueryParams) -> Result<AcsTigerResponse, String> {
+pub async fn run_region(params: &AcsRegionQueryParams) -> Result<AcsTigerResponse, BamcensusError> {
     let client = RetryClient::default();
     run_region_with_client(&client, params).await
 }
@@ -134,7 +136,7 @@ pub async fn run_region(params: &AcsRegionQueryParams) -> Result<AcsTigerRespons
 pub async fn run_region_with_client(
     client: &RetryClient,
     params: &AcsRegionQueryParams,
-) -> Result<AcsTigerResponse, String> {
+) -> Result<AcsTigerResponse, BamcensusError> {
     match &params.region {
         RegionFilter::Geoids(geoids) => {
             let queries = if geoids.is_empty() {
@@ -151,11 +153,15 @@ pub async fn run_region_with_client(
             geometry,
             predicate,
         } => {
-            let target = params
-                .output_resolution
-                .ok_or_else(|| "polygon ACS queries require an output resolution".to_string())?;
+            let target = params.output_resolution.ok_or_else(|| {
+                BamcensusError::UnsupportedQuery(
+                    "polygon ACS queries require an output resolution".to_string(),
+                )
+            })?;
             if target == GeoidType::Block {
-                return Err("ACS does not support block-level queries".to_string());
+                return Err(BamcensusError::UnsupportedQuery(
+                    "ACS does not support block-level queries".to_string(),
+                ));
             }
             let builder = TigerResourceBuilder::new(params.year)?;
             let resolved = spatial_resolver::resolve_polygon(
@@ -195,23 +201,25 @@ fn acs_query_params(
 fn spatial_acs_queries(
     target: GeoidType,
     geometries: &[(Geoid, Geometry<f64>)],
-) -> Result<Vec<AcsGeoidQuery>, String> {
+) -> Result<Vec<AcsGeoidQuery>, BamcensusError> {
     let parents = geometries
         .iter()
         .map(|(geoid, _)| {
             if geoid.geoid_type() != target {
-                return Err(format!(
+                return Err(BamcensusError::UnsupportedQuery(format!(
                     "expected {target} geometry, found {}",
                     geoid.geoid_type()
-                ));
+                )));
             }
             match target {
                 GeoidType::State => Ok(geoid.clone()),
                 GeoidType::County | GeoidType::Place => Ok(geoid.to_state()),
                 GeoidType::CountySubdivision | GeoidType::CensusTract | GeoidType::BlockGroup => {
-                    geoid.to_county()
+                    Ok(geoid.to_county()?)
                 }
-                GeoidType::Block => Err("ACS does not support block-level queries".to_string()),
+                GeoidType::Block => Err(BamcensusError::UnsupportedQuery(
+                    "ACS does not support block-level queries".to_string(),
+                )),
             }
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -224,7 +232,7 @@ fn spatial_acs_queries(
             } else {
                 Some(target)
             };
-            AcsGeoidQuery::new(Some(parent), wildcard)
+            Ok(AcsGeoidQuery::new(Some(parent), wildcard)?)
         })
         .collect()
 }
@@ -232,8 +240,8 @@ fn spatial_acs_queries(
 fn finish_response(
     acs_rows: Vec<(Geoid, Vec<AcsValue>)>,
     tiger_rows_nested: Vec<Vec<(Geoid, Geometry<f64>)>>,
-    tiger_errors: Vec<String>,
-) -> Result<AcsTigerResponse, String> {
+    tiger_errors: Vec<TigerError>,
+) -> Result<AcsTigerResponse, BamcensusError> {
     let (join_dataset, join_errors) =
         crate::ops::join::dataset_with_geometries(acs_rows, tiger_rows_nested)?;
     let output_dataset = join_dataset
@@ -362,8 +370,14 @@ mod tests {
             .await
             .err()
             .unwrap()
+            .to_string()
             .contains("require an output resolution"));
         params.output_resolution = Some(GeoidType::Block);
-        assert!(run_region(&params).await.err().unwrap().contains("block"));
+        assert!(run_region(&params)
+            .await
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("block"));
     }
 }

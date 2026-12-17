@@ -27,5 +27,8 @@
 //! [TigerResourceBuilder]: crate::model::TigerResourceBuilder
 //! [TigerResource]: crate::model::TigerResource
 
+pub mod error;
 pub mod model;
 pub mod ops;
+
+pub use error::TigerError;

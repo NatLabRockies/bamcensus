@@ -2,8 +2,10 @@
 use bamcensus::app::acs_tiger_args::AcsTigerAppCli;
 use bamcensus::app::lodes_tiger_args::LodesTigerCli;
 use bamcensus::app::tiger_args::TigerAppCli;
+use bamcensus::error::report_cli_result;
 use clap::Parser;
 use clap::Subcommand;
+use std::process::ExitCode;
 
 #[derive(Parser)]
 #[command(version, about, long_about = None)]
@@ -32,12 +34,13 @@ pub enum LehdAppCli {
 }
 
 #[tokio::main]
-async fn main() {
+async fn main() -> ExitCode {
     env_logger::init();
     let args = BamCensusCli::parse();
-    match args.command {
+    let result = match args.command {
         BamCensusApp::AcsApp(acs_args) => acs_args.run().await,
         BamCensusApp::LehdApp(LehdAppCli::Lodes(lodes_args)) => lodes_args.run().await,
         BamCensusApp::TigerApp(tiger_args) => tiger_args.run().await,
-    }
+    };
+    report_cli_result(result)
 }

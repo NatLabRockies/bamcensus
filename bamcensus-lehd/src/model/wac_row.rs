@@ -100,7 +100,7 @@ impl WacRow {
 }
 
 impl WacRow {
-    pub fn geoid(&self) -> Result<Geoid, String> {
-        GeoidType::Block.geoid_from_str(&self.w_geocode)
+    pub fn geoid(&self) -> Result<Geoid, crate::error::LehdError> {
+        Ok(GeoidType::Block.geoid_from_str(&self.w_geocode)?)
     }
 }

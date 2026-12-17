@@ -11,6 +11,9 @@ documentation = "https://docs.rs/bamcensus-core"
 [features]
 schemars = ["dep:schemars"]
 
+[lints]
+workspace = true
+
 [dependencies]
 clap = { workspace = true }
 geo-types = { workspace = true, features = ["serde"] }
@@ -21,5 +24,6 @@ reqwest-retry = { workspace = true }
 schemars = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+thiserror = { workspace = true }
 tokio = { workspace = true }
 

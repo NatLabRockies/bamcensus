@@ -1,4 +1,5 @@
 use super::{fips, GeoidType, HasGeoidString, StateCode};
+use crate::error::GeoidError;
 use itertools::Itertools;
 use serde::{Deserialize, Serialize};
 use std::fmt::Display;
@@ -22,7 +23,7 @@ pub enum Geoid {
 }
 
 impl TryFrom<&str> for Geoid {
-    type Error = String;
+    type Error = GeoidError;
 
     fn try_from(value: &str) -> Result<Self, Self::Error> {
         match value.len() {
@@ -33,13 +34,16 @@ impl TryFrom<&str> for Geoid {
             11 => GeoidType::CensusTract.geoid_from_str(value),
             12 => GeoidType::BlockGroup.geoid_from_str(value),
             x if x == 15 || x == 16 => GeoidType::Block.geoid_from_str(value),
-            x => Err(format!("unsupported GEOID type with length {x}: {value}")),
+            len => Err(GeoidError::UnsupportedLength {
+                len,
+                value: value.to_string(),
+            }),
         }
     }
 }
 
 impl TryFrom<String> for Geoid {
-    type Error = String;
+    type Error = GeoidError;
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
         Self::try_from(value.as_str())
@@ -104,9 +108,12 @@ impl Geoid {
     /// let result = geoid.truncate_geoid_to_type(&GeoidType::County).unwrap();
     /// assert_eq!(result, Geoid::County(fips::State(8), fips::County(59)))
     /// ```
-    pub fn truncate_geoid_to_type(&self, target: &GeoidType) -> Result<Geoid, String> {
-        fn _err(src: &GeoidType, dst: &GeoidType) -> String {
-            format!("{dst} not a parent type of {src}, cannot truncate geoid.")
+    pub fn truncate_geoid_to_type(&self, target: &GeoidType) -> Result<Geoid, GeoidError> {
+        fn _err(src: &GeoidType, dst: &GeoidType) -> GeoidError {
+            GeoidError::InvalidTruncation {
+                source_type: *src,
+                target_type: *dst,
+            }
         }
         match (self, target) {
             (Geoid::State(_), GeoidType::State) => Ok(self.clone()),
@@ -142,7 +149,7 @@ impl Geoid {
                 let block_str = &b.0[0..1];
                 let bg = block_str
                     .parse::<u64>()
-                    .map_err(|e| format!("cannot read first digit of block as integer: {e}"))?;
+                    .map_err(|source| GeoidError::InvalidBlockGroupDigit { source })?;
                 let geoid = Geoid::BlockGroup(*s, *c, *t, fips::BlockGroup(bg));
                 Ok(geoid)
             }
@@ -220,37 +227,41 @@ impl Geoid {
         Geoid::State(self.state_fips())
     }
 
-    pub fn to_state_abbreviation(&self) -> Result<String, String> {
+    pub fn to_state_abbreviation(&self) -> Result<String, GeoidError> {
         let state_code = StateCode::try_from(self.state_fips())?;
         Ok(state_code.to_state_abbreviation())
     }
 
-    pub fn to_county(&self) -> Result<Geoid, String> {
+    pub fn to_county(&self) -> Result<Geoid, GeoidError> {
         match self {
-            Geoid::State(_) => Err(String::from("state geoid does not contain a county geoid")),
+            Geoid::State(_) => Err(GeoidError::MissingCounty {
+                source_type: GeoidType::State,
+            }),
             Geoid::County(st, ct) => Ok(Geoid::County(*st, *ct)),
             Geoid::CountySubdivision(st, ct, _) => Ok(Geoid::County(*st, *ct)),
-            Geoid::Place(_, _) => Err(String::from("place geoid does not contain a county geoid")),
+            Geoid::Place(_, _) => Err(GeoidError::MissingCounty {
+                source_type: GeoidType::Place,
+            }),
             Geoid::CensusTract(st, ct, _) => Ok(Geoid::County(*st, *ct)),
             Geoid::BlockGroup(st, ct, _, _) => Ok(Geoid::County(*st, *ct)),
             Geoid::Block(st, ct, _, _) => Ok(Geoid::County(*st, *ct)),
         }
     }
 
-    pub fn to_census_tract(&self) -> Result<Geoid, String> {
+    pub fn to_census_tract(&self) -> Result<Geoid, GeoidError> {
         match self {
-            Geoid::State(_) => Err(String::from(
-                "state geoid does not contain a census tract geoid",
-            )),
-            Geoid::County(_, _) => Err(String::from(
-                "county geoid does not contain a census tract geoid",
-            )),
-            Geoid::CountySubdivision(_, _, _) => Err(String::from(
-                "county subdivision geoid does not contain a census tract geoid",
-            )),
-            Geoid::Place(_, _) => Err(String::from(
-                "place geoid does not contain a census tract geoid",
-            )),
+            Geoid::State(_) => Err(GeoidError::MissingCensusTract {
+                source_type: GeoidType::State,
+            }),
+            Geoid::County(_, _) => Err(GeoidError::MissingCensusTract {
+                source_type: GeoidType::County,
+            }),
+            Geoid::CountySubdivision(_, _, _) => Err(GeoidError::MissingCensusTract {
+                source_type: GeoidType::CountySubdivision,
+            }),
+            Geoid::Place(_, _) => Err(GeoidError::MissingCensusTract {
+                source_type: GeoidType::Place,
+            }),
             Geoid::CensusTract(st, ct, tr) => Ok(Geoid::CensusTract(*st, *ct, *tr)),
             Geoid::BlockGroup(st, ct, tr, _) => Ok(Geoid::CensusTract(*st, *ct, *tr)),
             Geoid::Block(st, ct, tr, _) => Ok(Geoid::CensusTract(*st, *ct, *tr)),

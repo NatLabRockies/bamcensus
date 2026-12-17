@@ -11,6 +11,9 @@ documentation = "https://docs.rs/bamcensus-acs"
 [features]
 schemars = ["dep:schemars", "bamcensus-core/schemars"]
 
+[lints]
+workspace = true
+
 [dependencies]
 bamcensus-core = { workspace = true }
 clap = { workspace = true }
@@ -23,4 +26,5 @@ reqwest-middleware = { workspace = true }
 schemars = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+thiserror = { workspace = true }
 tokio = { workspace = true }

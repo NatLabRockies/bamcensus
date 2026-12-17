@@ -1,3 +1,4 @@
+use crate::error::{BamcensusError, JoinError};
 use crate::model::lodes_wac_tiger_row::LodesWacTigerRow;
 use bamcensus_core::model::identifier::Geoid;
 use bamcensus_core::model::identifier::GeoidType;
@@ -5,18 +6,28 @@ use bamcensus_core::model::spatial::RegionFilter;
 use bamcensus_core::ops::http::RetryClient;
 use bamcensus_lehd::api::lodes_api;
 use bamcensus_lehd::model::{FallbackPolicy, LodesDataset, LodesQuery, WacSegment, WacValue};
+use bamcensus_lehd::LehdError;
 use bamcensus_tiger::model::TigerResourceBuilder;
 use bamcensus_tiger::ops::{spatial_resolver, tiger_api};
+use bamcensus_tiger::TigerError;
 use geo::Geometry;
 use itertools::Itertools;
-use serde::{Deserialize, Serialize};
+use serde::{Serialize, Serializer};
 use std::collections::BTreeMap;
 
-#[derive(Serialize, Deserialize)]
+fn serialize_display_vec<T: std::fmt::Display, S: Serializer>(
+    values: &[T],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.collect_seq(values.iter().map(ToString::to_string))
+}
+
+#[derive(Serialize)]
 pub struct LodesTigerResponse {
     pub join_dataset: Vec<LodesWacTigerRow>,
-    pub tiger_errors: Vec<String>,
-    pub join_errors: Vec<String>,
+    #[serde(serialize_with = "serialize_display_vec")]
+    pub tiger_errors: Vec<TigerError>,
+    pub join_errors: Vec<JoinError>,
     /// Successful LODES source years keyed by two-digit state FIPS; skipped states are omitted.
     #[serde(default)]
     pub selected_years: BTreeMap<String, u64>,
@@ -83,7 +94,7 @@ pub async fn run(
     wac_segments: &[WacSegment],
     dataset: &LodesDataset,
     fallback_policy: FallbackPolicy,
-) -> Result<LodesTigerResponse, String> {
+) -> Result<LodesTigerResponse, BamcensusError> {
     let client = RetryClient::default();
     run_with_client(
         &client,
@@ -105,7 +116,7 @@ pub async fn run_with_client(
     wac_segments: &[WacSegment],
     dataset: &LodesDataset,
     fallback_policy: FallbackPolicy,
-) -> Result<LodesTigerResponse, String> {
+) -> Result<LodesTigerResponse, BamcensusError> {
     // input: i have a set of geoids that describe a region. i want to download
     // lodes data and aggregate it to some GeoidType.
     // use the LODES dataset argument to build URIs for all LODES downloads
@@ -148,7 +159,7 @@ pub async fn run_with_client(
     let lodes_geoids = &lodes_filtered.iter().map(|(geoid, _)| geoid).collect_vec();
     let tiger_response = tiger_api::run(client, &tiger_uri_builder, lodes_geoids).await?;
 
-    type NestedResult = (Vec<Vec<(Geoid, Geometry<f64>)>>, Vec<String>);
+    type NestedResult = (Vec<Vec<(Geoid, Geometry<f64>)>>, Vec<TigerError>);
     let (tiger_rows_nested, tiger_errors): NestedResult =
         tiger_response.into_iter().partition_result();
 
@@ -173,7 +184,7 @@ pub async fn run_region(
     wac_segments: &[WacSegment],
     dataset: &LodesDataset,
     fallback_policy: FallbackPolicy,
-) -> Result<LodesTigerResponse, String> {
+) -> Result<LodesTigerResponse, BamcensusError> {
     let client = RetryClient::default();
     run_region_with_client(
         &client,
@@ -195,7 +206,7 @@ pub async fn run_region_with_client(
     wac_segments: &[WacSegment],
     dataset: &LodesDataset,
     fallback_policy: FallbackPolicy,
-) -> Result<LodesTigerResponse, String> {
+) -> Result<LodesTigerResponse, BamcensusError> {
     let RegionFilter::Geometry {
         geometry,
         predicate,
@@ -215,11 +226,15 @@ pub async fn run_region_with_client(
         .await;
     };
     if !matches!(dataset, LodesDataset::WAC { .. }) {
-        return Err("polygon LODES queries support WAC datasets only".to_string());
+        return Err(BamcensusError::UnsupportedQuery(
+            "polygon LODES queries support WAC datasets only".to_string(),
+        ));
     }
     let target = agg_geoid_type.unwrap_or(GeoidType::Block);
     if matches!(target, GeoidType::Place | GeoidType::CountySubdivision) {
-        return Err(format!("LODES cannot aggregate blocks to {target}"));
+        return Err(BamcensusError::UnsupportedQuery(format!(
+            "LODES cannot aggregate blocks to {target}"
+        )));
     }
     let builder = TigerResourceBuilder::new(dataset.tiger_year())?;
     let resolved =
@@ -250,7 +265,7 @@ pub async fn run_region_with_client(
 fn spatial_lodes_queries(
     dataset: &LodesDataset,
     geometries: &[(Geoid, Geometry<f64>)],
-) -> (Vec<LodesQuery>, Vec<String>) {
+) -> (Vec<LodesQuery>, Vec<TigerError>) {
     let mut queries = Vec::new();
     let mut errors = Vec::new();
     for state in geometries
@@ -260,7 +275,10 @@ fn spatial_lodes_queries(
     {
         match dataset.create_query(&state) {
             Ok(query) => queries.push(query),
-            Err(error) => errors.push(format!("bamcensus cannot query LODES for {state}: {error}")),
+            Err(LehdError::Geoid(geoid_err)) => errors.push(TigerError::Geoid(geoid_err)),
+            Err(error) => errors.push(TigerError::ProgressBar(format!(
+                "bamcensus cannot query LODES for {state}: {error}"
+            ))),
         }
     }
     (queries, errors)
@@ -269,9 +287,9 @@ fn spatial_lodes_queries(
 fn finish_response(
     lodes_filtered: Vec<(Geoid, Vec<WacValue>)>,
     tiger_rows_nested: Vec<Vec<(Geoid, Geometry<f64>)>>,
-    tiger_errors: Vec<String>,
+    tiger_errors: Vec<TigerError>,
     selected_years: BTreeMap<String, u64>,
-) -> Result<LodesTigerResponse, String> {
+) -> Result<LodesTigerResponse, BamcensusError> {
     let (join_dataset, join_errors) =
         crate::ops::join::dataset_with_geometries(lodes_filtered, tiger_rows_nested)?;
     let output_dataset = join_dataset
@@ -331,7 +349,7 @@ mod tests {
         assert_eq!(queries.len(), 1);
         assert_eq!(queries[0].state_code.to_fips_string(), "08");
         assert_eq!(errors.len(), 1);
-        assert!(errors[0].contains("72"));
+        assert!(errors[0].to_string().contains("72"));
     }
 
     #[test]
@@ -372,7 +390,11 @@ mod tests {
                 FallbackPolicy::FailAlways,
             )
             .await;
-            assert!(result.err().unwrap().contains("cannot aggregate"));
+            assert!(result
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("cannot aggregate"));
         }
     }
 

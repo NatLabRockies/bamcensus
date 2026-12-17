@@ -1,4 +1,5 @@
 use super::LodesDataset;
+use crate::error::LehdError;
 use bamcensus_core::model::identifier::{Geoid, StateCode};
 use serde::{Deserialize, Serialize};
 use std::fmt::Display;
@@ -14,7 +15,7 @@ pub struct LodesQuery {
 }
 
 impl LodesQuery {
-    pub fn new(dataset: LodesDataset, geoid: &Geoid) -> Result<Self, String> {
+    pub fn new(dataset: LodesDataset, geoid: &Geoid) -> Result<Self, LehdError> {
         let state_code: StateCode = geoid.to_state().try_into()?;
         Ok(Self {
             dataset,
@@ -33,7 +34,7 @@ impl LodesQuery {
         }
     }
 
-    pub fn to_uri(&self) -> Result<String, String> {
+    pub fn to_uri(&self) -> Result<String, LehdError> {
         self.dataset.create_uri_for_state(&self.state_code)
     }
 }

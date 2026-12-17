@@ -112,7 +112,10 @@ impl AcsTigerConfig {
     }
 
     /// Runs the ACS + TIGER workflow for the given [`RegionFilter`].
-    pub async fn run_region(&self, region: RegionFilter) -> Result<AcsTigerResponse, String> {
+    pub async fn run_region(
+        &self,
+        region: RegionFilter,
+    ) -> Result<AcsTigerResponse, crate::error::BamcensusError> {
         let params = self.to_region_query_params(region);
         acs_tiger::run_region(&params).await
     }
@@ -122,7 +125,7 @@ impl AcsTigerConfig {
         &self,
         client: &RetryClient,
         region: RegionFilter,
-    ) -> Result<AcsTigerResponse, String> {
+    ) -> Result<AcsTigerResponse, crate::error::BamcensusError> {
         let params = self.to_region_query_params(region);
         acs_tiger::run_region_with_client(client, &params).await
     }
@@ -198,13 +201,16 @@ impl LodesWacTigerConfig {
     }
 
     /// Runs the LODES WAC + TIGER workflow using [`Self::study_region`] (or [`RegionFilter::national`] if `None`).
-    pub async fn run(&self) -> Result<LodesTigerResponse, String> {
+    pub async fn run(&self) -> Result<LodesTigerResponse, crate::error::BamcensusError> {
         let region = self.region_or_national();
         self.run_region(&region).await
     }
 
     /// Runs the LODES WAC + TIGER workflow for an explicit [`RegionFilter`].
-    pub async fn run_region(&self, region: &RegionFilter) -> Result<LodesTigerResponse, String> {
+    pub async fn run_region(
+        &self,
+        region: &RegionFilter,
+    ) -> Result<LodesTigerResponse, crate::error::BamcensusError> {
         let dataset = self.to_dataset();
         lodes_tiger::run_region(
             region,
@@ -221,7 +227,7 @@ impl LodesWacTigerConfig {
         &self,
         client: &RetryClient,
         region: &RegionFilter,
-    ) -> Result<LodesTigerResponse, String> {
+    ) -> Result<LodesTigerResponse, crate::error::BamcensusError> {
         let dataset = self.to_dataset();
         lodes_tiger::run_region_with_client(
             client,

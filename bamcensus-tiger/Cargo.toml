@@ -8,6 +8,9 @@ documentation = "https://docs.rs/bamcensus-tiger"
 readme = "README.md"
 description = "Work with geospatial data in the TIGER/Lines datasets"
 
+[lints]
+workspace = true
+
 [dependencies]
 bamcensus-core = { workspace = true }
 futures = { workspace = true }
@@ -22,6 +25,7 @@ reqwest-middleware = { workspace = true }
 serde = { workspace = true }
 shapefile = { workspace = true }
 tempfile = { workspace = true }
+thiserror = { workspace = true }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 wkt = { workspace = true }

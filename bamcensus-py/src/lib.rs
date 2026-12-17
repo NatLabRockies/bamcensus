@@ -1,5 +1,6 @@
 use pyo3::prelude::*;
 mod acs_tiger_python;
+mod error;
 mod py_args;
 mod tiger_python;
 mod wac_tiger_python;

@@ -1,3 +1,4 @@
+use crate::error::TigerError;
 use crate::model::TigerResource;
 use crate::model::TigerResourceBuilder;
 use bamcensus_core::model::identifier::Geoid;
@@ -32,14 +33,16 @@ pub async fn run(
     client: &RetryClient,
     builder: &TigerResourceBuilder,
     geoids: &[&Geoid],
-) -> Result<Vec<Result<Vec<(Geoid, Geometry)>, String>>, String> {
+) -> Result<Vec<Result<Vec<(Geoid, Geometry)>, TigerError>>, TigerError> {
     let uris = builder.create_resources(geoids)?;
     let lookup = geoids.iter().collect::<HashSet<_>>();
 
     let pb_builder = kdam::BarBuilder::default()
         .total(uris.len())
         .desc("TIGER/Lines downloads");
-    let pb = Arc::new(Mutex::new(pb_builder.build()?));
+    let pb = Arc::new(Mutex::new(
+        pb_builder.build().map_err(TigerError::ProgressBar)?,
+    ));
 
     let run_results = uris.into_iter().map(|tiger| {
         log::debug!("downloading {}", tiger.uri);
@@ -53,12 +56,12 @@ pub async fn run(
             .await?;
 
             // update progress bar
-            let mut pb_update = pb
-                .lock()
-                .map_err(|e| format!("failure acquiring progress bar mutex lock: {e}"))?;
+            let mut pb_update = pb.lock().map_err(|e| {
+                TigerError::ProgressBar(format!("failure acquiring progress bar mutex lock: {e}"))
+            })?;
             pb_update
                 .update(1)
-                .map_err(|e| format!("failure on pb update: {e}"))?;
+                .map_err(|e| TigerError::ProgressBar(format!("failure on pb update: {e}")))?;
             pb_update.set_description(tiger.uri.split('/').next_back().unwrap_or_default());
 
             Ok(result)
@@ -75,11 +78,13 @@ pub async fn run(
 pub(crate) async fn read_resource<T>(
     client: &RetryClient,
     resource: &TigerResource,
-    select: impl Fn(Shape, Record) -> Result<Option<T>, String>,
-) -> Result<Vec<T>, String> {
+    select: impl Fn(Shape, Record) -> Result<Option<T>, TigerError>,
+) -> Result<Vec<T>, TigerError> {
     let file = get_or_download_tiger_zip(client, &resource.uri).await?;
-    let mut archive = ZipArchive::new(file)
-        .map_err(|e| format!("failure reading TIGER archive {}: {e}", resource.uri))?;
+    let mut archive = ZipArchive::new(file).map_err(|source| TigerError::Zip {
+        context: format!("failure reading TIGER archive {}", resource.uri),
+        source,
+    })?;
     let shp_filename = get_zip_filename(&archive, ".shp")?;
     let dbf_filename = get_zip_filename(&archive, ".dbf")?;
     let shp_contents = zip_file_into_string(&mut archive, &shp_filename)?;
@@ -87,8 +92,10 @@ pub(crate) async fn read_resource<T>(
     let mut reader = create_shapefile_reader(&shp_contents, &dbf_contents)?;
     let mut result = Vec::new();
     for row in reader.iter_shapes_and_records() {
-        let (shape, record) =
-            row.map_err(|e| format!("failure reading shapefile shape/record: {e}"))?;
+        let (shape, record) = row.map_err(|source| TigerError::Shapefile {
+            context: "failure reading shapefile shape/record".to_string(),
+            source,
+        })?;
         if let Some(selected) = select(shape, record)? {
             result.push(selected);
         }
@@ -96,24 +103,30 @@ pub(crate) async fn read_resource<T>(
     Ok(result)
 }
 
-async fn get_or_download_tiger_zip(client: &RetryClient, uri: &str) -> Result<File, String> {
+async fn get_or_download_tiger_zip(client: &RetryClient, uri: &str) -> Result<File, TigerError> {
     if let Some(cache_path) = tiger_cache_path(uri) {
         return get_or_download_cached(client, uri, &cache_path).await;
     }
 
-    let file = tempfile::tempfile()
-        .map_err(|e| format!("failure creating temporary zip archive file: {e}"))?;
+    let file = tempfile::tempfile().map_err(|source| TigerError::Io {
+        context: "failure creating temporary zip archive file".to_string(),
+        source,
+    })?;
     download(
         client,
         uri,
-        file.try_clone()
-            .map_err(|e| format!("failure cloning temporary TIGER archive: {e}"))?,
+        file.try_clone().map_err(|source| TigerError::Io {
+            context: "failure cloning temporary TIGER archive".to_string(),
+            source,
+        })?,
     )
     .await?;
     use std::io::Seek;
     let mut file = file;
-    file.rewind()
-        .map_err(|e| format!("failure rewinding temporary TIGER archive: {e}"))?;
+    file.rewind().map_err(|source| TigerError::Io {
+        context: "failure rewinding temporary TIGER archive".to_string(),
+        source,
+    })?;
     Ok(file)
 }
 
@@ -121,57 +134,71 @@ async fn get_or_download_cached(
     client: &RetryClient,
     uri: &str,
     cache_path: &std::path::Path,
-) -> Result<File, String> {
+) -> Result<File, TigerError> {
     if cache_path.exists() {
         log::debug!("using cached TIGER archive {}", cache_path.display());
-        return File::open(cache_path).map_err(|e| {
-            format!(
-                "failure opening cached TIGER archive {}: {e}",
+        return File::open(cache_path).map_err(|source| TigerError::Io {
+            context: format!(
+                "failure opening cached TIGER archive {}",
                 cache_path.display()
-            )
+            ),
+            source,
         });
     }
     let parent = cache_path
         .parent()
-        .ok_or_else(|| format!("invalid TIGER cache path {}", cache_path.display()))?;
-    fs::create_dir_all(parent).map_err(|e| {
-        format!(
-            "failure creating TIGER cache directory {}: {e}",
+        .ok_or_else(|| TigerError::InvalidCachePath {
+            path: cache_path.display().to_string(),
+        })?;
+    fs::create_dir_all(parent).map_err(|source| TigerError::Io {
+        context: format!(
+            "failure creating TIGER cache directory {}",
             parent.display()
-        )
+        ),
+        source,
     })?;
     let temp = tempfile::Builder::new()
         .prefix(".tiger-")
         .suffix(".zip.part")
         .tempfile_in(parent)
-        .map_err(|e| format!("failure creating temporary TIGER archive: {e}"))?;
-    let write_file = temp
-        .reopen()
-        .map_err(|e| format!("failure opening temporary TIGER archive: {e}"))?;
+        .map_err(|source| TigerError::Io {
+            context: "failure creating temporary TIGER archive".to_string(),
+            source,
+        })?;
+    let write_file = temp.reopen().map_err(|source| TigerError::Io {
+        context: "failure opening temporary TIGER archive".to_string(),
+        source,
+    })?;
     download(client, uri, write_file).await?;
-    let archive_file = temp
-        .reopen()
-        .map_err(|e| format!("failure opening downloaded TIGER archive: {e}"))?;
-    let archive = ZipArchive::new(archive_file)
-        .map_err(|e| format!("invalid TIGER archive from {uri}: {e}"))?;
+    let archive_file = temp.reopen().map_err(|source| TigerError::Io {
+        context: "failure opening downloaded TIGER archive".to_string(),
+        source,
+    })?;
+    let archive = ZipArchive::new(archive_file).map_err(|source| TigerError::Zip {
+        context: format!("invalid TIGER archive from {uri}"),
+        source,
+    })?;
     get_zip_filename(&archive, ".shp")?;
     get_zip_filename(&archive, ".dbf")?;
     match temp.persist_noclobber(cache_path) {
         Ok(_) => {}
         Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists || cache_path.exists() => {}
         Err(e) => {
-            return Err(format!(
-                "failure publishing cached TIGER archive {}: {}",
-                cache_path.display(),
-                e.error
-            ))
+            return Err(TigerError::Io {
+                context: format!(
+                    "failure publishing cached TIGER archive {}",
+                    cache_path.display()
+                ),
+                source: e.error,
+            })
         }
     }
-    File::open(cache_path).map_err(|e| {
-        format!(
-            "failure opening cached TIGER archive {}: {e}",
+    File::open(cache_path).map_err(|source| TigerError::Io {
+        context: format!(
+            "failure opening cached TIGER archive {}",
             cache_path.display()
-        )
+        ),
+        source,
     })
 }
 
@@ -195,12 +222,13 @@ fn into_geoid_and_geometry(
     record: Record,
     lookup: &HashSet<&&Geoid>,
     tiger_uri: &TigerResource,
-) -> Result<Option<(Geoid, Geometry)>, String> {
+) -> Result<Option<(Geoid, Geometry)>, TigerError> {
     let geoid = get_geoid_from_record(&record, &tiger_uri.geoid_type)?;
     if lookup.contains(&&geoid) {
-        let geometry: Geometry<f64> = shape
-            .try_into()
-            .map_err(|e| format!("could not convert shape into geometry. {e}"))?;
+        let geometry: Geometry<f64> = shape.try_into().map_err(|source| TigerError::Shapefile {
+            context: "could not convert shape into geometry".to_string(),
+            source,
+        })?;
         Ok(Some((geoid, geometry)))
     } else {
         Ok(None)
@@ -216,126 +244,164 @@ const GEOID_COLUMN_NAMES: [&str; 3] = ["GEOID", "GEOID20", "GEOID10"];
 pub(crate) fn get_geoid_from_record(
     record: &Record,
     geoid_type: &GeoidType,
-) -> Result<Geoid, String> {
+) -> Result<Geoid, TigerError> {
     let field_name = GEOID_COLUMN_NAMES
         .iter()
         .find(|col| record.get(col).is_some())
-        .ok_or_else(|| {
-            format!(
-                "could not find any of {} in shapefile",
-                GEOID_COLUMN_NAMES.iter().join(","),
-            )
+        .ok_or_else(|| TigerError::MissingGeoidColumn {
+            candidates: GEOID_COLUMN_NAMES.iter().join(","),
         })?;
-    let field_value = record.get(field_name).ok_or_else(|| {
-        format!(
-            "could not find any of {} in shapefile",
-            GEOID_COLUMN_NAMES.iter().join(","),
-        )
-    })?;
+    let field_value = record
+        .get(field_name)
+        .ok_or_else(|| TigerError::MissingGeoidColumn {
+            candidates: GEOID_COLUMN_NAMES.iter().join(","),
+        })?;
     let geoid = match field_value {
         dbase::FieldValue::Character(s) => match s {
-            Some(geoid_string) => geoid_type.geoid_from_str(geoid_string),
-            None => Err(format!(
-                "value at Geoid field '{field_name}' is empty, should be a GEOID string"
-            )),
+            Some(geoid_string) => geoid_type.geoid_from_str(geoid_string)?,
+            None => {
+                return Err(TigerError::EmptyGeoidField {
+                    field: (*field_name).to_string(),
+                })
+            }
         },
-        _ => Err(format!(
-            "value at column '{field_name}' is not valid GEOID, found '{field_value}'"
-        )),
-    }?;
+        _ => {
+            return Err(TigerError::InvalidGeoidFieldType {
+                field: (*field_name).to_string(),
+                value: field_value.to_string(),
+            })
+        }
+    };
     Ok(geoid)
 }
 
-async fn download(client: &RetryClient, uri: &str, write_file: File) -> Result<(), String> {
+async fn download(client: &RetryClient, uri: &str, write_file: File) -> Result<(), TigerError> {
     let write_file = &write_file;
     client
         .retry_transient(|| async move {
-            write_file.set_len(0).map_err(|e| {
-                TransientError::Permanent(format!("failed to truncate temp zip file: {e}"))
+            write_file.set_len(0).map_err(|source| {
+                TransientError::Permanent(TigerError::Io {
+                    context: "failed to truncate temp zip file".to_string(),
+                    source,
+                })
             })?;
-            (&*write_file).seek(SeekFrom::Start(0)).map_err(|e| {
-                TransientError::Permanent(format!("failed to rewind temp zip file: {e}"))
+            (&*write_file).seek(SeekFrom::Start(0)).map_err(|source| {
+                TransientError::Permanent(TigerError::Io {
+                    context: "failed to rewind temp zip file".to_string(),
+                    source,
+                })
             })?;
-            let attempt_file = write_file.try_clone().map_err(|e| {
-                TransientError::Permanent(format!("failed to clone temp zip file handle: {e}"))
+            let attempt_file = write_file.try_clone().map_err(|source| {
+                TransientError::Permanent(TigerError::Io {
+                    context: "failed to clone temp zip file handle".to_string(),
+                    source,
+                })
             })?;
             let mut async_file = tokio::fs::File::from(attempt_file);
 
             let response = client.inner().get(uri).send().await.map_err(|e| {
-                TransientError::Transient(format!("failure retrieving TIGER zip archive: {e}"))
+                TransientError::Transient(TigerError::Io {
+                    context: format!("failure retrieving TIGER zip archive {uri}"),
+                    source: std::io::Error::other(e),
+                })
             })?;
             let status = response.status();
             if status == StatusCode::TOO_MANY_REQUESTS
                 || status == StatusCode::REQUEST_TIMEOUT
                 || status.is_server_error()
             {
-                return Err(TransientError::Transient(format!(
-                    "failure retrieving TIGER zip archive: HTTP {} for {uri}",
-                    status.as_u16()
-                )));
+                return Err(TransientError::Transient(TigerError::HttpStatus {
+                    uri: uri.to_string(),
+                    status: status.as_u16(),
+                }));
             }
-            let response = response.error_for_status().map_err(|e| {
-                TransientError::Permanent(format!("failure retrieving TIGER zip archive: {e}"))
+            let response = response.error_for_status().map_err(|source| {
+                TransientError::Permanent(TigerError::Http {
+                    uri: uri.to_string(),
+                    source,
+                })
             })?;
             let mut stream = response.bytes_stream();
 
             while let Some(buf) = stream.next().await {
-                let item = buf.map_err(|e| {
-                    TransientError::Transient(format!("failed to buffer response: {e}"))
+                let item = buf.map_err(|source| {
+                    TransientError::Transient(TigerError::Http {
+                        uri: uri.to_string(),
+                        source,
+                    })
                 })?;
                 tokio::io::copy(&mut item.as_ref(), &mut async_file)
                     .await
-                    .map_err(|e| {
-                        TransientError::Permanent(format!("failed to write response buffer: {e}"))
+                    .map_err(|source| {
+                        TransientError::Permanent(TigerError::Io {
+                            context: "failed to write response buffer".to_string(),
+                            source,
+                        })
                     })?;
             }
 
-            async_file.flush().await.map_err(|e| {
-                TransientError::Permanent(format!(
-                    "error closing async write connection to temp zip file: {e}"
-                ))
+            async_file.flush().await.map_err(|source| {
+                TransientError::Permanent(TigerError::Io {
+                    context: "error closing async write connection to temp zip file".to_string(),
+                    source,
+                })
             })?;
             Ok(())
         })
         .await
 }
 
-fn get_zip_filename(archive: &ZipArchive<File>, suffix: &str) -> Result<String, String> {
+fn get_zip_filename(archive: &ZipArchive<File>, suffix: &str) -> Result<String, TigerError> {
     let shp_filename = archive
         .file_names()
         .find_map(|s| match s {
             Ok(s) if s.ends_with(suffix) => Some(s),
             _ => None,
         })
-        .ok_or_else(|| format!("no files in archive have '{suffix}' suffix"))?;
+        .ok_or_else(|| TigerError::MissingZipEntry {
+            suffix: suffix.to_string(),
+        })?;
     Ok(String::from(shp_filename))
 }
 
-fn zip_file_into_string(archive: &mut ZipArchive<File>, filename: &str) -> Result<Vec<u8>, String> {
+fn zip_file_into_string(
+    archive: &mut ZipArchive<File>,
+    filename: &str,
+) -> Result<Vec<u8>, TigerError> {
     let mut contents = Vec::new();
-    let mut zipfile = archive.by_name(filename).map_err(|e| {
-        format!("expected file {filename} cannot be retrieved by name from zip archive: {e}")
-    })?;
+    let mut zipfile = archive
+        .by_name(filename)
+        .map_err(|source| TigerError::Zip {
+            context: format!(
+                "expected file {filename} cannot be retrieved by name from zip archive"
+            ),
+            source,
+        })?;
     zipfile
         .read_to_end(&mut contents)
-        .map_err(|e| format!("failure reading {filename} from zip archive: {e}"))?;
-    // let string =
-    //     String::from_utf8(contents).map_err(|e| format!("failure parsing zip as utf-8: {}", e))?;
+        .map_err(|source| TigerError::Io {
+            context: format!("failure reading {filename} from zip archive"),
+            source,
+        })?;
     Ok(contents)
 }
 
 type TigerShapefileReader<'a> =
-    Result<shapefile::Reader<Cursor<&'a Vec<u8>>, Cursor<&'a Vec<u8>>>, String>;
+    Result<shapefile::Reader<Cursor<&'a Vec<u8>>, Cursor<&'a Vec<u8>>>, TigerError>;
 fn create_shapefile_reader<'a>(
     shp_contents: &'a Vec<u8>,
     dbf_contents: &'a Vec<u8>,
 ) -> TigerShapefileReader<'a> {
     let shp_cursor = Cursor::new(shp_contents);
     let dbf_cursor = Cursor::new(dbf_contents);
-    let shape_reader =
-        ShapeReader::new(shp_cursor).map_err(|e| format!("failure building shape reader: {e}"))?;
-    let database_reader =
-        dbase::Reader::new(dbf_cursor).map_err(|e| format!("failure building dbf reader: {e}"))?;
+    let shape_reader = ShapeReader::new(shp_cursor).map_err(|source| TigerError::Shapefile {
+        context: "failure building shape reader".to_string(),
+        source,
+    })?;
+    let database_reader = dbase::Reader::new(dbf_cursor).map_err(|source| TigerError::Dbase {
+        context: "failure building dbf reader".to_string(),
+        source,
+    })?;
     let reader: shapefile::Reader<Cursor<&Vec<u8>>, Cursor<&Vec<u8>>> =
         shapefile::Reader::new(shape_reader, database_reader);
     Ok(reader)

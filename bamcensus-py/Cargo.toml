@@ -12,6 +12,9 @@ documentation = "https://docs.rs/bamcensus-py"
 name = "bamcensus_py"
 crate-type = ["cdylib"]
 
+[lints]
+workspace = true
+
 [dependencies]
 bamcensus = { workspace = true }
 bamcensus-acs = { workspace = true }
