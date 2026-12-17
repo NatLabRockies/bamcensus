@@ -1,7 +1,7 @@
 use bamcensus_core::model::identifier::{Geoid, GeoidType};
 use bamcensus_core::ops::agg::NumericAggregation;
-use bamcensus_core::ops::http::RetryClient;
 use bamcensus_core::ops::cli;
+use bamcensus_core::ops::http::RetryClient;
 use bamcensus_lehd::api::lodes_api;
 use bamcensus_lehd::model::{
     LodesDataset, LodesEdition, LodesJobType, WacSegment, WorkplaceSegment,
