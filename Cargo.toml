@@ -19,9 +19,7 @@ bamcensus-core = { path = "bamcensus-core", version = "0.4.0" }
 bamcensus-lehd = { path = "bamcensus-lehd", version = "0.4.0" }
 bamcensus-tiger = { path = "bamcensus-tiger", version = "0.4.0" }
 clap = { version = "4.6.10", features = ["derive", "env"] }
-config = "0.15.27"
 csv = { version = "1.4.0" }
-derive_more = { version = "2.1.1", features = ["sum"] }
 env_logger = "0.11.13"
 flate2 = "1.1.11"
 futures = { version = "0.3.34" }
