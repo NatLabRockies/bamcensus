@@ -100,7 +100,7 @@ impl AcsTigerAppCli {
         }
 
         writer.flush().map_err(|source| BamcensusError::Io {
-             context: format!("cannot flush output CSV {filename}"),
+            context: format!("cannot flush output CSV {filename}"),
             source,
         })?;
         Ok(())
