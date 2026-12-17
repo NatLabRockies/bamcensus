@@ -1,6 +1,6 @@
 use crate::error::TigerError;
 use crate::model::{TigerResource, TigerResourceBuilder};
-use crate::ops::tiger_api::{get_geoid_from_record, read_resource};
+use crate::ops::tiger_api::read_resource;
 use bamcensus_core::error::SpatialError;
 use bamcensus_core::model::identifier::{fips, Geoid, GeoidType, HasGeoidString};
 use bamcensus_core::model::spatial::{RegionFilter, SpatialPredicate};
@@ -8,7 +8,6 @@ use bamcensus_core::ops::http::RetryClient;
 use futures::{stream, StreamExt, TryStreamExt};
 use geo::{Area, BooleanOps, BoundingRect, Centroid, Contains, Intersects, Relate};
 use geo_types::{Geometry, MultiPolygon, Rect};
-use shapefile::Shape;
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::num::NonZeroUsize;
@@ -215,17 +214,16 @@ async fn load_resources(
     max_concurrency: NonZeroUsize,
 ) -> Result<Vec<(Geoid, Geometry<f64>)>, TigerError> {
     let rows = stream::iter(resources.into_iter().map(|resource| async move {
-        read_resource(client, &resource, |shape, record| {
-            let shape_bounds = shape_bounds(&shape)?;
+        read_resource(client, &resource, |geoid, geometry| {
+            if !matches!(geometry, Geometry::Polygon(_) | Geometry::MultiPolygon(_)) {
+                return Err(TigerError::NonPolygonalRecord);
+            }
+            let Some(shape_bounds) = geometry.bounding_rect() else {
+                return Err(TigerError::NonPolygonalRecord);
+            };
             if !shape_bounds.intersects(&bounds) {
                 return Ok(None);
             }
-            let geoid = get_geoid_from_record(&record, &resource.geoid_type)?;
-            let geometry: Geometry<f64> =
-                shape.try_into().map_err(|source| TigerError::Shapefile {
-                    context: format!("cannot convert TIGER geometry for {geoid}"),
-                    source,
-                })?;
             if let Some(predicate) = predicate {
                 if !matches_predicate(query, &geometry, predicate)? {
                     return Ok(None);
@@ -245,16 +243,6 @@ async fn load_resources(
     let mut rows: Vec<_> = rows.into_iter().flatten().collect();
     rows.sort_by_key(|(geoid, _)| geoid.geoid_string());
     Ok(rows)
-}
-
-fn shape_bounds(shape: &Shape) -> Result<Rect<f64>, TigerError> {
-    let (x, y) = match shape {
-        Shape::Polygon(p) => (p.bbox().x_range(), p.bbox().y_range()),
-        Shape::PolygonM(p) => (p.bbox().x_range(), p.bbox().y_range()),
-        Shape::PolygonZ(p) => (p.bbox().x_range(), p.bbox().y_range()),
-        _ => return Err(TigerError::NonPolygonalRecord),
-    };
-    Ok(Rect::new((x[0], y[0]), (x[1], y[1])))
 }
 
 fn matches_predicate(

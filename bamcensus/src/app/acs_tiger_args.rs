@@ -90,7 +90,7 @@ impl AcsTigerAppCli {
                 source,
             })?;
         for row in res.join_dataset {
-            let out_row = AcsTigerOutputRow::from(row);
+            let out_row = AcsTigerOutputRow::try_from(row)?;
             writer
                 .serialize(out_row)
                 .map_err(|source| BamcensusError::Csv {

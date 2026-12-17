@@ -54,14 +54,14 @@ pub enum TigerError {
     Shapefile {
         context: String,
         #[source]
-        source: shapefile::Error,
+        source: geozero::shp::Error,
     },
 
     #[error("{context}: {source}")]
-    Dbase {
+    Geozero {
         context: String,
         #[source]
-        source: shapefile::dbase::Error,
+        source: geozero::error::GeozeroError,
     },
 
     #[error("could not find any of {candidates} in shapefile")]
@@ -76,14 +76,19 @@ pub enum TigerError {
     #[error("invalid TIGER cache path {path}")]
     InvalidCachePath { path: String },
 
-    #[error("{context}: {message}")]
-    WktParse { context: String, message: String },
+    #[error("{context}: {source}")]
+    WktParse {
+        context: String,
+        #[source]
+        source: geozero::error::GeozeroError,
+    },
 
-    #[error("invalid GeoJSON: {0}")]
-    GeoJsonParse(#[from] Box<geojson::Error>),
-
-    #[error("invalid GeoJSON geometry: {message}")]
-    GeoJsonGeometry { message: String },
+    #[error("{context}: {source}")]
+    GeoJsonParse {
+        context: String,
+        #[source]
+        source: geozero::error::GeozeroError,
+    },
 
     #[error("GeoJSON feature has no geometry")]
     GeoJsonMissingGeometry,

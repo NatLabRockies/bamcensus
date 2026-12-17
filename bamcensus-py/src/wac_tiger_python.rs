@@ -6,12 +6,12 @@ use crate::py_args::{
 use bamcensus::app::lodes_tiger;
 use bamcensus_core::model::identifier::HasGeoidString;
 use bamcensus_lehd::model::{FallbackPolicy, LodesDataset, WacSegment};
+use geozero::ToWkt;
 use itertools::Itertools;
 use pyo3::types::PyDict;
 use pyo3::types::PyList;
 use pyo3::{exceptions::PyRuntimeError, prelude::*};
 use std::str::FromStr;
-use wkt::ToWkt;
 
 /// kwds example: https://pyo3.rs/main/function/signature#using-pyo3signature--
 #[pyfunction]
@@ -72,7 +72,11 @@ pub fn run_wac_tiger_python<'a>(
             dict.set_item("geoid", row.geoid.to_string())?;
             dict.set_item("segment", row.value.segment.to_string())?;
             dict.set_item("value", row.value.value)?;
-            dict.set_item("geometry", row.geometry.to_wkt().to_string())?;
+            let wkt = row
+                .geometry
+                .to_wkt()
+                .map_err(|e| PyRuntimeError::new_err(format!("WKT serialization error: {e}")))?;
+            dict.set_item("geometry", wkt)?;
             Ok(dict)
         })
         .collect::<PyResult<Vec<_>>>()?;

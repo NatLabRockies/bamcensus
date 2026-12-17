@@ -132,7 +132,7 @@ async fn run_wac(args: &LodesTigerWacApi) -> Result<(), BamcensusError> {
             source,
         })?;
     for row in res.join_dataset {
-        let out_row = LodesTigerOutputRow::from(row);
+        let out_row = LodesTigerOutputRow::try_from(row)?;
         writer
             .serialize(out_row)
             .map_err(|source| BamcensusError::Csv {

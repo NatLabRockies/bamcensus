@@ -25,7 +25,7 @@ flate2 = "1.1.11"
 futures = { version = "0.3.34" }
 geo = { version = "0.34.0", features = ["use-serde"] }
 geo-types = "0.7.21"
-geojson = { version = "1.0.0" }
+geozero = { version = "0.15.1", features = ["with-geo", "with-geojson", "with-wkt", "with-shp"] }
 itertools = { version = "0.16.0" }
 kdam = "0.6.4"
 log = "0.4.35"
@@ -43,7 +43,6 @@ thiserror = "2.0.21"
 tokio = { version = "1.54.2", features = ["full"] }
 tokio-test = "0.4.6"
 tokio-util = { version = "0.7.20", features = ["compat"] }
-wkt = { version = "0.15.0", features = ["serde"] }
 zip = "9.9.0"
 
 [workspace.lints.clippy]

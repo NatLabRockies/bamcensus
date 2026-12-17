@@ -5,6 +5,7 @@ use crate::py_args::{
 };
 use bamcensus::app::acs_tiger::{self, AcsRegionQueryParams};
 use bamcensus_acs::model::AcsType;
+use geozero::ToWkt;
 use itertools::Itertools;
 use pyo3::types::PyDict;
 use pyo3::types::PyList;
@@ -13,7 +14,6 @@ use pyo3::{
     exceptions::{PyRuntimeError, PyValueError},
     prelude::*,
 };
-use wkt::ToWkt;
 
 #[pyfunction]
 #[pyo3(signature = (year, **kwds))]
@@ -104,7 +104,11 @@ pub fn run_acs_tiger_python<'a>(
                 serde_json::Value::String(s) => dict.set_item("value", s),
                 _ => dict.set_item("value", value_json.to_string()),
             }?;
-            dict.set_item("geometry", row.geometry.to_wkt().to_string())?;
+            let wkt = row
+                .geometry
+                .to_wkt()
+                .map_err(|e| PyRuntimeError::new_err(format!("WKT serialization error: {e}")))?;
+            dict.set_item("geometry", wkt)?;
             Ok(dict)
         })
         .collect::<PyResult<Vec<_>>>()?;

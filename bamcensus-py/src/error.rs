@@ -40,8 +40,7 @@ pub fn classify_tiger_err(err: &TigerError) -> PyErrorKind {
         | TigerError::Spatial(_)
         | TigerError::UnsupportedYear { .. }
         | TigerError::WktParse { .. }
-        | TigerError::GeoJsonParse(_)
-        | TigerError::GeoJsonGeometry { .. }
+        | TigerError::GeoJsonParse { .. }
         | TigerError::GeoJsonMissingGeometry
         | TigerError::InvalidGeometryInput { .. }
         | TigerError::NonPositivePolygonArea
@@ -54,7 +53,7 @@ pub fn classify_tiger_err(err: &TigerError) -> PyErrorKind {
         TigerError::Zip { .. }
         | TigerError::MissingZipEntry { .. }
         | TigerError::Shapefile { .. }
-        | TigerError::Dbase { .. }
+        | TigerError::Geozero { .. }
         | TigerError::MissingGeoidColumn { .. }
         | TigerError::EmptyGeoidField { .. }
         | TigerError::InvalidGeoidFieldType { .. }
@@ -132,7 +131,8 @@ pub fn classify_bamcensus_err(err: &BamcensusError) -> PyErrorKind {
         BamcensusError::Join(_)
         | BamcensusError::Csv { .. }
         | BamcensusError::Json { .. }
-        | BamcensusError::ProgressBar(_) => PyErrorKind::Runtime,
+        | BamcensusError::ProgressBar(_)
+        | BamcensusError::Geozero(_) => PyErrorKind::Runtime,
     }
 }
 

@@ -61,6 +61,9 @@ pub enum BamcensusError {
     #[error("progress bar error: {0}")]
     ProgressBar(String),
 
+    #[error("geozero error: {0}")]
+    Geozero(#[from] geozero::error::GeozeroError),
+
     #[error("{0}")]
     InvalidCliArgs(String),
 
