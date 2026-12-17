@@ -85,19 +85,3 @@ impl From<LehdError> for BamcensusError {
         Self::Lehd(Box::new(err))
     }
 }
-
-/// Prints an error and its `source()` chain to `stderr`, returning an appropriate [`std::process::ExitCode`].
-pub fn report_cli_result(result: Result<(), BamcensusError>) -> std::process::ExitCode {
-    match result {
-        Ok(()) => std::process::ExitCode::SUCCESS,
-        Err(err) => {
-            eprintln!("error: {err}");
-            let mut source = std::error::Error::source(&err);
-            while let Some(cause) = source {
-                eprintln!("  caused by: {cause}");
-                source = cause.source();
-            }
-            std::process::ExitCode::FAILURE
-        }
-    }
-}

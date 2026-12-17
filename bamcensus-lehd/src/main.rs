@@ -1,6 +1,7 @@
 use bamcensus_core::model::identifier::{Geoid, GeoidType};
 use bamcensus_core::ops::agg::NumericAggregation;
 use bamcensus_core::ops::http::RetryClient;
+use bamcensus_core::ops::cli;
 use bamcensus_lehd::api::lodes_api;
 use bamcensus_lehd::model::{
     LodesDataset, LodesEdition, LodesJobType, WacSegment, WorkplaceSegment,
@@ -96,14 +97,6 @@ async fn run(args: LodesCliArgs) -> Result<(), LehdError> {
 async fn main() -> ExitCode {
     env_logger::init();
     let args = LodesCliArgs::parse();
-    if let Err(err) = run(args).await {
-        eprintln!("error: {err}");
-        let mut source = std::error::Error::source(&err);
-        while let Some(cause) = source {
-            eprintln!("  caused by: {cause}");
-            source = cause.source();
-        }
-        return ExitCode::FAILURE;
-    }
-    ExitCode::SUCCESS
+    let result = run(args).await;
+    cli::handle_app_result(result)
 }

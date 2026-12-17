@@ -2,7 +2,7 @@
 use bamcensus::app::acs_tiger_args::AcsTigerAppCli;
 use bamcensus::app::lodes_tiger_args::LodesTigerCli;
 use bamcensus::app::tiger_args::TigerAppCli;
-use bamcensus::error::report_cli_result;
+use bamcensus_core::ops::cli::handle_app_result;
 use clap::Parser;
 use clap::Subcommand;
 use std::process::ExitCode;
@@ -42,5 +42,5 @@ async fn main() -> ExitCode {
         BamCensusApp::LehdApp(LehdAppCli::Lodes(lodes_args)) => lodes_args.run().await,
         BamCensusApp::TigerApp(tiger_args) => tiger_args.run().await,
     };
-    report_cli_result(result)
+    handle_app_result(result)
 }
