@@ -34,6 +34,7 @@ let acs = acs_tiger::run_region(&acs_tiger::AcsRegionQueryParams {
     region: region.clone(),
     output_resolution: Some(GeoidType::CensusTract),
     acs_token: std::env::var("CENSUS_API_TOKEN").ok(),
+    keep_tiger_fields: false,
 }).await?;
 let lodes = lodes_tiger::run_region(
     &region,
@@ -128,7 +129,9 @@ Queries American Community Survey (ACS) data and joins it with TIGER/Line geomet
 - `--acs-query` (required): Comma-separated ACS variables to retrieve (e.g., `NAME,B01001_001E`).
 - `--acs-type` (required): `one-year` or `five-year` estimates.
 - `--acs-token` (required if `CENSUS_API_TOKEN` is not set; env: `CENSUS_API_TOKEN`): API token for the Census ACS API.
-- `--output-file` (optional): Output CSV file path (default: `<year>-<acs_type>-<resolution>.csv`).
+- `--output-file` (optional): Output file path (default: `<year>-<acs_type>-<resolution>.<ext>`).
+- `--output-format` (optional): `csv`, `geo-json` (alias `geojson`), or `shapefile` (alias `shp`). Inferred from `--output-file` extension if omitted; defaults to `csv`.
+- `--keep-tiger-fields` (optional): Retain all TIGER/Line DBF attributes on output rows/features (colliding names are prefixed with `tiger_`).
 
 **Examples:**
 ```sh
@@ -171,6 +174,9 @@ Queries LEHD Origin-Destination Employment Statistics (LODES) data, aggregates b
 - `--segment` (optional): Workforce segment (`s000`, `sa01`, etc.; default: `s000`).
 - `--jobtype` (optional): Job type (`jt00` through `jt05`; default: `jt00`).
 - `--fallback` (optional): Fallback policy when a state/year is unavailable (`fail_always`, `try_N_years_back`, `try_N_years_forward`, `bidirectional_N_back_M_forward`; default: `fail_always`). See [LODES Fallback Policy](../docs/content/LODES_fallback_policy.md).
+- `--output-file` (optional): Output file path (default: derived from LODES dataset arguments).
+- `--output-format` (optional): `csv`, `geo-json` (alias `geojson`), or `shapefile` (alias `shp`). Inferred from `--output-file` extension if omitted; defaults to `csv`.
+- `--keep-tiger-fields` (optional): Retain all TIGER/Line DBF attributes on output rows/features (colliding names are prefixed with `tiger_`).
 
 **Example:**
 ```sh
@@ -186,15 +192,22 @@ Queries LEHD Origin-Destination Employment Statistics (LODES) data, aggregates b
 
 ### `bamcensus tiger`
 
-Resolves a polygon directly to matching TIGER/Line GEOIDs (and optional WKT geometries) without running an ACS or LODES query.
+Resolves a polygon directly to matching TIGER/Line GEOIDs (and optional geometries, attributes, and GeoJSON/Shapefile export) without running an ACS or LODES query.
 
 ```sh
 ./target/release/bamcensus tiger \
   --polygon="POLYGON ((-104.99 39.74, -104.98 39.74, -104.98 39.75, -104.99 39.75, -104.99 39.74))" \
   --year=2020 \
   --output-resolution=census-tract \
-  --spatial-predicate=centroid-within
+  --spatial-predicate=centroid-within \
+  --keep-tiger-fields \
+  --output-file=tracts.shp
 ```
+
+### Output Format Semantics
+
+- **CSV (`csv`)**: Long format (one row per `(geoid, variable)` with WKT `geometry`). When `--keep-tiger-fields` is set, all retained TIGER DBF attributes are appended as columns.
+- **GeoJSON (`geo-json`) & Shapefile (`shapefile`)**: Wide format (one feature per `geoid` with queried ACS/LODES variables and optional TIGER attributes as feature properties). Colliding TIGER column names (such as `NAME` or `GEOID`) are prefixed with `tiger_`. For Shapefile output, `Polygon` and `MultiPolygon` geometries are written uniformly as `shapefile::Polygon` and DBF field names are deterministically truncated/deduplicated to 10 characters.
 
 ## TIGER/Line Shapefile Caching
 

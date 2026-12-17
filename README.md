@@ -12,11 +12,11 @@ A high-performance toolkit written in Rust for downloading, aggregating, and spa
 Its primary motivation stems from the need for a high-performance solution to combine spatial Census datasets with graph traversals within the context of mobility analysis tooling being developed at NLR's Behavior and Advanced Mobility (BAM) group. Its key features include:
 
 - **Extensible Algebraic Data Types (ADTs)** for representing Census, ACS, LEHD/LODES, FIPS, and TIGER/Line taxonomies.
-- **Automated TIGER/Line Geometry Joins** with geometries typed via `geo-types` and exported as WKT or `geopandas.GeoDataFrame`.
+- **Automated TIGER/Line Geometry Joins** with geometries typed via `geo-types` and exported as CSV (WKT), wide-format GeoJSON, wide-format Shapefile, or `geopandas.GeoDataFrame`, with optional retention of all TIGER/Line DBF attributes.
 - **Local TIGER/Line Caching** (`~/.cache/bamcensus/tiger/` or `$BAMCENSUS_CACHE_DIR`) to avoid redundant shapefile downloads across runs.
 - **Configurable LODES Year Fallback Policies** to handle state/year coverage gaps in LEHD datasets (see [LODES Fallback Policy](./docs/content/LODES_fallback_policy.md)).
 - **Multiple Interfaces**:
-  - Command-Line Interface (CLI) for batch downloading and CSV export
+  - Command-Line Interface (CLI) for batch downloading and CSV, GeoJSON, or Shapefile export
   - Rust library crates for programmatic workflows
   - Python bindings (`bamcensus-py`) returning `geopandas.GeoDataFrame` objects
 
