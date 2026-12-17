@@ -132,7 +132,8 @@ pub fn classify_bamcensus_err(err: &BamcensusError) -> PyErrorKind {
         | BamcensusError::Csv { .. }
         | BamcensusError::Json { .. }
         | BamcensusError::ProgressBar(_)
-        | BamcensusError::Geozero(_) => PyErrorKind::Runtime,
+        | BamcensusError::Geozero(_)
+        | BamcensusError::Shapefile { .. } => PyErrorKind::Runtime,
     }
 }
 

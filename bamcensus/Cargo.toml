@@ -36,11 +36,11 @@ log = { workspace = true }
 schemars = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+shapefile = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 
 [dev-dependencies]
-shapefile = { workspace = true }
 tempfile = { workspace = true }
 tokio-test = { workspace = true }
 zip = { workspace = true }

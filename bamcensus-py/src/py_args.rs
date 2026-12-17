@@ -1,9 +1,10 @@
 use crate::error::{geoid_err_to_py, spatial_err_to_py, tiger_err_to_py};
 use bamcensus_core::model::identifier::{Geoid, GeoidType};
 use bamcensus_core::model::spatial::{RegionFilter, SpatialPredicate};
+use bamcensus_tiger::model::{TigerAttributes, TigerFieldValue};
 use bamcensus_tiger::ops::geometry_io::parse_geometry_input;
 use itertools::Itertools;
-use pyo3::types::PyDict;
+use pyo3::types::{PyDict, PyNone};
 use pyo3::{exceptions::PyValueError, prelude::*};
 use serde::de;
 use std::str::FromStr;
@@ -51,6 +52,61 @@ pub fn get_opt_f64(key: &str, map: Option<&Bound<'_, PyDict>>) -> PyResult<Optio
         .parse::<f64>()
         .map(Some)
         .map_err(|e| PyValueError::new_err(format!("invalid float at {key}: {e}")))
+}
+
+pub fn get_opt_bool(key: &str, map: Option<&Bound<'_, PyDict>>) -> PyResult<Option<bool>> {
+    let Some(map) = map else {
+        return Ok(None);
+    };
+    let item_opt = map
+        .get_item(key)
+        .map_err(|e| PyValueError::new_err(format!("failure retrieving key {key}: {e}")))?;
+    let Some(item) = item_opt else {
+        return Ok(None);
+    };
+    if item.is_none() {
+        return Ok(None);
+    }
+    let val: bool = item
+        .extract()
+        .map_err(|e| PyValueError::new_err(format!("value at {key} is not bool. error: {e}")))?;
+    Ok(Some(val))
+}
+
+pub fn insert_tiger_attributes<'a>(
+    py: Python<'a>,
+    dict: &Bound<'a, PyDict>,
+    attrs: &TigerAttributes,
+) -> PyResult<()> {
+    for (key, value) in attrs {
+        let mut target_key = key.clone();
+        if dict.contains(&target_key)? {
+            let prefixed = format!("tiger_{key}");
+            if !dict.contains(&prefixed)? {
+                target_key = prefixed;
+            } else {
+                let mut suffix = 1usize;
+                loop {
+                    let candidate = format!("{prefixed}_{suffix}");
+                    if !dict.contains(&candidate)? {
+                        target_key = candidate;
+                        break;
+                    }
+                    suffix += 1;
+                }
+            }
+        }
+        match value {
+            TigerFieldValue::String(s) | TigerFieldValue::Date(s) => {
+                dict.set_item(target_key, s)?;
+            }
+            TigerFieldValue::Integer(i) => dict.set_item(target_key, *i)?,
+            TigerFieldValue::Float(f) => dict.set_item(target_key, *f)?,
+            TigerFieldValue::Bool(b) => dict.set_item(target_key, *b)?,
+            TigerFieldValue::Null => dict.set_item(target_key, PyNone::get(py))?,
+        }
+    }
+    Ok(())
 }
 
 pub fn get_opt_string_deserializable<T>(

@@ -1,11 +1,16 @@
 use crate::error::{BamcensusError, JoinError};
 use bamcensus_core::model::identifier::Geoid;
+use bamcensus_tiger::model::{TigerAttributes, TigerFeature};
 use geo::Geometry;
 use itertools::Itertools;
 use kdam::BarExt;
 use std::collections::{HashMap, HashSet};
 
 type PartitionedJoinResult<T> = (Vec<(Geoid, Geometry, Vec<T>)>, Vec<JoinError>);
+type PartitionedFeatureJoinResult<T> = (
+    Vec<(Geoid, Geometry, Option<TigerAttributes>, Vec<T>)>,
+    Vec<JoinError>,
+);
 
 pub(crate) fn filter_to_geometries<T>(
     rows: Vec<(Geoid, Vec<T>)>,
@@ -25,22 +30,51 @@ pub fn dataset_with_geometries<T>(
     data_rows: Vec<(Geoid, Vec<T>)>,
     tiger_rows: Vec<Vec<(Geoid, Geometry<f64>)>>,
 ) -> Result<PartitionedJoinResult<T>, BamcensusError> {
+    let features = tiger_rows
+        .into_iter()
+        .map(|group| {
+            group
+                .into_iter()
+                .map(|(geoid, geometry)| TigerFeature {
+                    geoid,
+                    geometry,
+                    attributes: None,
+                })
+                .collect()
+        })
+        .collect();
+    let (joined, errors) = dataset_with_features(data_rows, features)?;
+    let stripped = joined
+        .into_iter()
+        .map(|(geoid, geometry, _, values)| (geoid, geometry, values))
+        .collect();
+    Ok((stripped, errors))
+}
+
+/// Joins a dataset with TIGER features, preserving optional TIGER DBF attributes.
+pub fn dataset_with_features<T>(
+    data_rows: Vec<(Geoid, Vec<T>)>,
+    tiger_features: Vec<Vec<TigerFeature>>,
+) -> Result<PartitionedFeatureJoinResult<T>, BamcensusError> {
     let mut pb = kdam::Bar::builder()
         .total(data_rows.len())
         .desc("dataset join")
         .build()
         .map_err(BamcensusError::ProgressBar)?;
 
-    let tiger_lookup = tiger_rows
+    let tiger_lookup = tiger_features
         .into_iter()
         .flatten()
-        .collect::<HashMap<Geoid, Geometry>>();
+        .map(|feature| (feature.geoid.clone(), (feature.geometry, feature.attributes)))
+        .collect::<HashMap<Geoid, (Geometry, Option<TigerAttributes>)>>();
 
     let (join_dataset, join_errors) = data_rows
         .into_iter()
         .map(|(geoid, values)| {
             let row = match tiger_lookup.get(&geoid) {
-                Some(geometry) => Ok((geoid, geometry.clone(), values)),
+                Some((geometry, attributes)) => {
+                    Ok((geoid, geometry.clone(), attributes.clone(), values))
+                }
                 None => Err(JoinError::MissingGeometry {
                     geoid,
                     value_count: values.len(),

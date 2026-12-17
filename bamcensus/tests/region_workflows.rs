@@ -110,6 +110,7 @@ fn polygon_acs_joins_cached_geometries_and_filters_wildcard_results() {
                 region: region(square(1.0, 1.0, 4.0, 4.0), SpatialPredicate::Within),
                 output_resolution: Some(GeoidType::CensusTract),
                 acs_token: None,
+                keep_tiger_fields: false,
             };
             let disabled = RetryClient::new(RetryConfig::Disabled);
             let custom = RetryClient::builder()

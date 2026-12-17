@@ -1,10 +1,11 @@
 use crate::error::{bamcensus_err_to_py, lehd_err_to_py};
 use crate::py_args::{
-    get_comma_separated, get_opt_string, get_opt_string_deserializable, get_output_resolution,
-    get_region_filter,
+    get_comma_separated, get_opt_bool, get_opt_string, get_opt_string_deserializable,
+    get_output_resolution, get_region_filter, insert_tiger_attributes,
 };
 use bamcensus::app::lodes_tiger;
 use bamcensus_core::model::identifier::HasGeoidString;
+use bamcensus_core::ops::http::RetryClient;
 use bamcensus_lehd::model::{FallbackPolicy, LodesDataset, WacSegment};
 use geozero::ToWkt;
 use itertools::Itertools;
@@ -42,9 +43,18 @@ pub fn run_wac_tiger_python<'a>(
         Some(policy_str) => FallbackPolicy::from_str(&policy_str).map_err(lehd_err_to_py)?,
         None => FallbackPolicy::FailAlways,
     };
+    let keep_tiger_fields = get_opt_bool("keep_tiger_fields", kwds)?.unwrap_or(false);
 
-    let future =
-        lodes_tiger::run_region(&region, &wildcard, &wac_segments, &dataset, fallback_policy);
+    let client = RetryClient::default();
+    let future = lodes_tiger::run_region_with_options(
+        &client,
+        &region,
+        &wildcard,
+        &wac_segments,
+        &dataset,
+        fallback_policy,
+        keep_tiger_fields,
+    );
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -77,6 +87,9 @@ pub fn run_wac_tiger_python<'a>(
                 .to_wkt()
                 .map_err(|e| PyRuntimeError::new_err(format!("WKT serialization error: {e}")))?;
             dict.set_item("geometry", wkt)?;
+            if let Some(attrs) = row.tiger_attributes.as_ref() {
+                insert_tiger_attributes(py, &dict, attrs)?;
+            }
             Ok(dict)
         })
         .collect::<PyResult<Vec<_>>>()?;

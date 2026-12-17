@@ -1,7 +1,7 @@
 use crate::error::bamcensus_err_to_py;
 use crate::py_args::{
-    get_opt_string, get_opt_string_deserializable, get_output_resolution, get_raw_comma_separated,
-    get_region_filter,
+    get_opt_bool, get_opt_string, get_opt_string_deserializable, get_output_resolution,
+    get_raw_comma_separated, get_region_filter, insert_tiger_attributes,
 };
 use bamcensus::app::acs_tiger::{self, AcsRegionQueryParams};
 use bamcensus_acs::model::AcsType;
@@ -36,6 +36,7 @@ pub fn run_acs_tiger_python<'a>(
 
     let region = get_region_filter(kwds)?;
     let output_resolution = get_output_resolution(kwds)?;
+    let keep_tiger_fields = get_opt_bool("keep_tiger_fields", kwds)?.unwrap_or(false);
     let acs_api_token = match get_opt_string("acs_api_token", kwds)? {
         Some(t) => t,
         None => match get_opt_string("acs_token", kwds)? {
@@ -67,6 +68,7 @@ pub fn run_acs_tiger_python<'a>(
         region,
         output_resolution,
         acs_token: Some(acs_api_token),
+        keep_tiger_fields,
     };
 
     let result = runtime
@@ -109,6 +111,9 @@ pub fn run_acs_tiger_python<'a>(
                 .to_wkt()
                 .map_err(|e| PyRuntimeError::new_err(format!("WKT serialization error: {e}")))?;
             dict.set_item("geometry", wkt)?;
+            if let Some(attrs) = row.tiger_attributes.as_ref() {
+                insert_tiger_attributes(py, &dict, attrs)?;
+            }
             Ok(dict)
         })
         .collect::<PyResult<Vec<_>>>()?;

@@ -1,13 +1,16 @@
 use super::lodes_tiger;
 use super::region_args::RegionCliArgs;
 use crate::error::BamcensusError;
-use crate::model::lodes_tiger_output_row::LodesTigerOutputRow;
+use crate::model::output::OutputFormat;
+use crate::ops::output::write_lodes_output;
 use bamcensus_core::model::identifier::GeoidType;
+use bamcensus_core::ops::http::RetryClient;
 use bamcensus_lehd::model::{
     FallbackPolicy, LodesDataset, LodesEdition, LodesJobType, WacSegment, WorkplaceSegment,
 };
 use bamcensus_lehd::LehdError;
 use clap::{Args, Parser, Subcommand};
+use std::path::Path;
 use std::str::FromStr;
 
 #[derive(Parser, Debug)]
@@ -57,6 +60,15 @@ pub struct LodesTigerWacApi {
     ///   Example: try_2_years_back, try_1_years_forward, bidirectional_1_back_2_forward
     #[arg(long, default_value = "fail_always", value_parser = parse_fallback_policy)]
     pub fallback: FallbackPolicy,
+    /// path and file to write result. if not provided, derives from LODES dataset arguments
+    #[arg(long)]
+    pub output_file: Option<String>,
+    /// output file format (inferred from --output-file extension if omitted, defaulting to csv)
+    #[arg(long, value_enum)]
+    pub output_format: Option<OutputFormat>,
+    /// retain all TIGER/Line DBF attributes on output rows
+    #[arg(long, default_value_t = false)]
+    pub keep_tiger_fields: bool,
 }
 
 fn parse_fallback_policy(s: &str) -> Result<FallbackPolicy, LehdError> {
@@ -93,8 +105,17 @@ async fn run_wac(args: &LodesTigerWacApi) -> Result<(), BamcensusError> {
         .map(WacSegment::try_from)
         .collect::<Result<Vec<_>, _>>()?;
 
-    let res =
-        lodes_tiger::run_region(&region, &wildcard, &wac_segments, &dataset, args.fallback).await?;
+    let client = RetryClient::default();
+    let res = lodes_tiger::run_region_with_options(
+        &client,
+        &region,
+        &wildcard,
+        &wac_segments,
+        &dataset,
+        args.fallback,
+        args.keep_tiger_fields,
+    )
+    .await?;
     println!(
         "found {} responses, {} errors",
         res.join_dataset.len(),
@@ -113,7 +134,17 @@ async fn run_wac(args: &LodesTigerWacApi) -> Result<(), BamcensusError> {
             println!("{row}")
         }
     }
-    let filename = dataset.output_filename(&wildcard);
+    let format = OutputFormat::resolve(args.output_format, args.output_file.as_deref());
+    let filename = match &args.output_file {
+        Some(path) => path.clone(),
+        None => {
+            let default_csv = dataset.output_filename(&wildcard);
+            Path::new(&default_csv)
+                .with_extension(format.extension())
+                .display()
+                .to_string()
+        }
+    };
     let metadata_path = format!("{filename}.metadata.json");
     match std::fs::remove_file(&metadata_path) {
         Ok(()) => {}
@@ -125,25 +156,7 @@ async fn run_wac(args: &LodesTigerWacApi) -> Result<(), BamcensusError> {
             })
         }
     }
-    let mut writer = csv::WriterBuilder::new()
-        .from_path(&filename)
-        .map_err(|source| BamcensusError::Csv {
-            context: format!("cannot open output CSV {filename}"),
-            source,
-        })?;
-    for row in res.join_dataset {
-        let out_row = LodesTigerOutputRow::try_from(row)?;
-        writer
-            .serialize(out_row)
-            .map_err(|source| BamcensusError::Csv {
-                context: format!("cannot write row to {filename}"),
-                source,
-            })?;
-    }
-    writer.flush().map_err(|source| BamcensusError::Io {
-        context: format!("cannot flush output CSV {filename}"),
-        source,
-    })?;
+    write_lodes_output(res.join_dataset, Path::new(&filename), format)?;
     write_metadata(&filename, dataset.year(), &res.selected_years)?;
     Ok(())
 }

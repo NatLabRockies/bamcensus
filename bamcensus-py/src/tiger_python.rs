@@ -1,5 +1,5 @@
 use crate::error::tiger_err_to_py;
-use crate::py_args::parse_spatial_predicate;
+use crate::py_args::{insert_tiger_attributes, parse_spatial_predicate};
 use bamcensus_core::model::identifier::{GeoidType, HasGeoidString};
 use bamcensus_core::ops::http::RetryClient;
 use bamcensus_tiger::model::TigerResourceBuilder;
@@ -13,7 +13,8 @@ use pyo3::{
 };
 
 #[pyfunction]
-#[pyo3(signature = (year, polygon, output_resolution, spatial_predicate="intersects", min_overlap=None, include_geometry=false))]
+#[allow(clippy::too_many_arguments)]
+#[pyo3(signature = (year, polygon, output_resolution, spatial_predicate="intersects", min_overlap=None, include_geometry=false, keep_tiger_fields=false))]
 pub fn resolve_geoids_python<'a>(
     year: u64,
     polygon: &str,
@@ -21,6 +22,7 @@ pub fn resolve_geoids_python<'a>(
     spatial_predicate: &str,
     min_overlap: Option<f64>,
     include_geometry: bool,
+    keep_tiger_fields: bool,
     py: Python<'a>,
 ) -> PyResult<Bound<'a, PyList>> {
     let target_type: GeoidType = serde_json::from_str(output_resolution.trim())
@@ -47,28 +49,34 @@ pub fn resolve_geoids_python<'a>(
         })?;
 
     let client = RetryClient::default();
-    let resolved = runtime
-        .block_on(spatial_resolver::resolve_polygon(
+    let mut resolved = runtime
+        .block_on(spatial_resolver::resolve_polygon_with_options(
             &client,
             &builder,
             &geometry,
             target_type,
             predicate,
             None,
+            keep_tiger_fields,
         ))
         .map_err(tiger_err_to_py)?;
 
-    if include_geometry {
+    if include_geometry || keep_tiger_fields {
         let rows = resolved
             .matched_geometries
             .into_iter()
             .map(|(geoid, geom)| {
                 let dict = PyDict::new(py);
                 dict.set_item("geoid", geoid.geoid_string())?;
-                let wkt = geom.to_wkt().map_err(|e| {
-                    PyRuntimeError::new_err(format!("WKT serialization error: {e}"))
-                })?;
-                dict.set_item("geometry", wkt)?;
+                if include_geometry {
+                    let wkt = geom.to_wkt().map_err(|e| {
+                        PyRuntimeError::new_err(format!("WKT serialization error: {e}"))
+                    })?;
+                    dict.set_item("geometry", wkt)?;
+                }
+                if let Some(attrs) = resolved.matched_attributes.remove(&geoid) {
+                    insert_tiger_attributes(py, &dict, &attrs)?;
+                }
                 Ok(dict)
             })
             .collect::<PyResult<Vec<_>>>()?;
