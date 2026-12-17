@@ -47,7 +47,9 @@ pub fn classify_tiger_err(err: &TigerError) -> PyErrorKind {
         | TigerError::NonPositivePolygonArea
         | TigerError::AntimeridianCrossing => PyErrorKind::Value,
         TigerError::Io { .. } | TigerError::InvalidCachePath { .. } => PyErrorKind::Io,
-        TigerError::Http { .. } | TigerError::HttpStatus { .. } => PyErrorKind::Connection,
+        TigerError::HttpMiddleware { .. }
+        | TigerError::Http { .. }
+        | TigerError::HttpStatus { .. } => PyErrorKind::Connection,
         TigerError::Resource { source, .. } => classify_tiger_err(source),
         TigerError::Zip { .. }
         | TigerError::MissingZipEntry { .. }
