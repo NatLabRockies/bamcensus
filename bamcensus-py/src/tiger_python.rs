@@ -65,9 +65,9 @@ pub fn resolve_geoids_python<'a>(
             .map(|(geoid, geom)| {
                 let dict = PyDict::new(py);
                 dict.set_item("geoid", geoid.geoid_string())?;
-                let wkt = geom
-                    .to_wkt()
-                    .map_err(|e| PyRuntimeError::new_err(format!("WKT serialization error: {e}")))?;
+                let wkt = geom.to_wkt().map_err(|e| {
+                    PyRuntimeError::new_err(format!("WKT serialization error: {e}"))
+                })?;
                 dict.set_item("geometry", wkt)?;
                 Ok(dict)
             })

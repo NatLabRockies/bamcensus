@@ -25,6 +25,12 @@ impl LodesWacTigerRow {
 impl Display for LodesWacTigerRow {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let wkt = self.geometry.to_wkt().map_err(|_| std::fmt::Error)?;
-        write!(f, "{} - {} - {}", self.geoid.geoid_string(), self.value, wkt)
+        write!(
+            f,
+            "{} - {} - {}",
+            self.geoid.geoid_string(),
+            self.value,
+            wkt
+        )
     }
 }

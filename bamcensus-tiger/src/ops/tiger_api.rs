@@ -98,12 +98,11 @@ where
     let dbf_filename = get_zip_filename(&archive, ".dbf")?;
     let shp_contents = zip_file_into_string(&mut archive, &shp_filename)?;
     let dbf_contents = zip_file_into_string(&mut archive, &dbf_filename)?;
-    let mut reader = ShpReader::new(Cursor::new(&shp_contents)).map_err(|source| {
-        TigerError::Shapefile {
+    let mut reader =
+        ShpReader::new(Cursor::new(&shp_contents)).map_err(|source| TigerError::Shapefile {
             context: "failure building shape reader".to_string(),
             source,
-        }
-    })?;
+        })?;
     reader
         .add_dbf_source(Cursor::new(&dbf_contents))
         .map_err(|source| TigerError::Shapefile {
@@ -114,12 +113,13 @@ where
     let mut collector = TigerFeatureCollector::new(resource.geoid_type, select);
     let mut shp_err = None;
     {
-        let iter = reader
-            .iter_features(&mut collector)
-            .map_err(|source| TigerError::Shapefile {
-                context: "failure iterating shapefile features".to_string(),
-                source,
-            })?;
+        let iter =
+            reader
+                .iter_features(&mut collector)
+                .map_err(|source| TigerError::Shapefile {
+                    context: "failure iterating shapefile features".to_string(),
+                    source,
+                })?;
         for row in iter {
             if let Err(source) = row {
                 shp_err = Some(source);

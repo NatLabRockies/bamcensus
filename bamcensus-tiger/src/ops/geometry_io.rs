@@ -33,10 +33,11 @@ pub fn parse_geometry_input(input: &str) -> Result<Geometry<f64>, TigerError> {
         let extension = path.extension().and_then(|s| s.to_str()).unwrap_or("");
         match extension.to_ascii_lowercase().as_str() {
             "shp" => {
-                let reader = ShpReader::from_path(path).map_err(|source| TigerError::Shapefile {
-                    context: format!("cannot open shapefile {}", path.display()),
-                    source,
-                })?;
+                let reader =
+                    ShpReader::from_path(path).map_err(|source| TigerError::Shapefile {
+                        context: format!("cannot open shapefile {}", path.display()),
+                        source,
+                    })?;
                 let mut geo_writer = GeoWriter::new();
                 for res in reader.iter_geometries(&mut geo_writer) {
                     res.map_err(|source| TigerError::Shapefile {
