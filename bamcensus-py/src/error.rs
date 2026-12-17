@@ -46,7 +46,9 @@ pub fn classify_tiger_err(err: &TigerError) -> PyErrorKind {
         | TigerError::NonPositivePolygonArea
         | TigerError::AntimeridianCrossing => PyErrorKind::Value,
         TigerError::Io { .. } | TigerError::InvalidCachePath { .. } => PyErrorKind::Io,
-        TigerError::Http { .. } | TigerError::HttpStatus { .. } => PyErrorKind::Connection,
+        TigerError::HttpMiddleware { .. }
+        | TigerError::Http { .. }
+        | TigerError::HttpStatus { .. } => PyErrorKind::Connection,
         TigerError::Resource { source, .. } => classify_tiger_err(source),
         TigerError::Zip { .. }
         | TigerError::MissingZipEntry { .. }
@@ -169,5 +171,14 @@ mod tests {
             classify_bamcensus_err(&BamcensusError::Acs(Box::new(AcsError::MalformedHeader))),
             PyErrorKind::Runtime
         );
+        if let Err(source) = serde_json::from_str::<serde_json::Value>("{") {
+            assert_eq!(
+                classify_acs_err(&AcsError::JsonParse {
+                    url: "https://example.com".to_string(),
+                    source,
+                }),
+                PyErrorKind::Runtime
+            );
+        }
     }
 }

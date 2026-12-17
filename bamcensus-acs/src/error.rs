@@ -56,7 +56,7 @@ pub enum AcsError {
     JsonParse {
         url: String,
         #[source]
-        source: reqwest::Error,
+        source: serde_json::Error,
     },
 
     #[error("JSON response root must be array")]

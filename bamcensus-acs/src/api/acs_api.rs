@@ -93,18 +93,20 @@ pub async fn run(
                         url: url.clone(),
                     }))
                 }
-                Ok(res) => res.json::<serde_json::Value>().await.map_err(|source| {
-                    let is_decode = source.is_decode();
-                    let err = AcsError::JsonParse {
-                        url: url.clone(),
-                        source,
-                    };
-                    if is_decode {
-                        TransientError::Permanent(err)
-                    } else {
-                        TransientError::Transient(err)
-                    }
-                }),
+                Ok(res) => {
+                    let bytes = res.bytes().await.map_err(|source| {
+                        TransientError::Transient(AcsError::Http {
+                            url: url.clone(),
+                            source,
+                        })
+                    })?;
+                    serde_json::from_slice::<serde_json::Value>(&bytes).map_err(|source| {
+                        TransientError::Permanent(AcsError::JsonParse {
+                            url: url.clone(),
+                            source,
+                        })
+                    })
+                }
             }
         })
         .await?;
@@ -244,4 +246,105 @@ pub fn deserialize(
         acs_values.push(row);
     }
     Ok((geoid, acs_values))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{AcsGeoidQuery, AcsType};
+    use bamcensus_core::model::identifier::GeoidType;
+    use bamcensus_core::ops::http::{ExponentialBackoff, RetryConfig};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::TcpListener;
+
+    fn test_query(base_url: String) -> Result<AcsApiQueryParams, AcsError> {
+        let for_query = AcsGeoidQuery::new(None, Some(GeoidType::State))?;
+        Ok(AcsApiQueryParams::new(
+            Some(base_url),
+            2022,
+            AcsType::FiveYear,
+            vec![String::from("NAME"), String::from("B01001_001E")],
+            for_query,
+            None,
+        ))
+    }
+
+    async fn spawn_mock_server(
+        response: &'static str,
+        max_accepts: usize,
+    ) -> Result<(String, Arc<AtomicUsize>, tokio::task::JoinHandle<()>), std::io::Error> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("http://{}", listener.local_addr()?);
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let server_attempts = attempts.clone();
+        let handle = tokio::spawn(async move {
+            for _ in 0..max_accepts {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                server_attempts.fetch_add(1, Ordering::SeqCst);
+                let mut reader = BufReader::new(&mut socket);
+                let mut line = String::new();
+                loop {
+                    line.clear();
+                    match reader.read_line(&mut line).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) if line == "\r\n" => break,
+                        Ok(_) => {}
+                    }
+                }
+                let _ = socket.write_all(response.as_bytes()).await;
+                let _ = socket.shutdown().await;
+            }
+        });
+        Ok((url, attempts, handle))
+    }
+
+    #[tokio::test]
+    async fn interrupted_body_is_retried_and_returns_http_error(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let (url, attempts, server) = spawn_mock_server(
+            "HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n[",
+            2,
+        )
+        .await?;
+        let client = RetryClient::new(RetryConfig::Custom {
+            builder: ExponentialBackoff::builder()
+                .retry_bounds(Duration::from_millis(1), Duration::from_millis(5)),
+            max_retries: 1,
+        });
+        let query = test_query(url)?;
+
+        let result = run(&client, &query).await;
+        server.await?;
+
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        assert!(matches!(result, Err(AcsError::Http { .. })));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn invalid_json_is_not_retried_and_returns_json_parse_error(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let (url, attempts, server) = spawn_mock_server(
+            "HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\nnot json",
+            1,
+        )
+        .await?;
+        let client = RetryClient::new(RetryConfig::Custom {
+            builder: ExponentialBackoff::builder()
+                .retry_bounds(Duration::from_millis(1), Duration::from_millis(5)),
+            max_retries: 2,
+        });
+        let query = test_query(url)?;
+
+        let result = run(&client, &query).await;
+        server.await?;
+
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        assert!(matches!(result, Err(AcsError::JsonParse { .. })));
+        Ok(())
+    }
 }

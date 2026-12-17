@@ -17,6 +17,13 @@ pub enum TigerError {
     UnsupportedYear { year: u64 },
 
     #[error("HTTP error retrieving TIGER archive {uri}: {source}")]
+    HttpMiddleware {
+        uri: String,
+        #[source]
+        source: reqwest_middleware::Error,
+    },
+
+    #[error("HTTP error retrieving TIGER archive {uri}: {source}")]
     Http {
         uri: String,
         #[source]

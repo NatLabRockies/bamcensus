@@ -454,10 +454,10 @@ async fn download(client: &RetryClient, uri: &str, write_file: File) -> Result<(
             })?;
             let mut async_file = tokio::fs::File::from(attempt_file);
 
-            let response = client.inner().get(uri).send().await.map_err(|e| {
-                TransientError::Transient(TigerError::Io {
-                    context: format!("failure retrieving TIGER zip archive {uri}"),
-                    source: std::io::Error::other(e),
+            let response = client.inner().get(uri).send().await.map_err(|source| {
+                TransientError::Transient(TigerError::HttpMiddleware {
+                    uri: uri.to_string(),
+                    source,
                 })
             })?;
             let status = response.status();
@@ -744,5 +744,22 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(attempts.load(Ordering::SeqCst), 2);
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn connection_refused_returns_http_middleware_error(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
+        drop(listener);
+
+        let dir = tempfile::tempdir()?;
+        let cache = dir.path().join("archive.zip");
+        let uri = format!("http://{addr}/archive.zip");
+        let client = RetryClient::builder().with_max_retries(0).build();
+
+        let result = get_or_download_cached(&client, &uri, &cache).await;
+        assert!(matches!(result, Err(TigerError::HttpMiddleware { .. })));
+        Ok(())
     }
 }
