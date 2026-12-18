@@ -1,3 +1,4 @@
+use crate::model::AcsType;
 use bamcensus_core::{CoreError, GeoidError};
 use thiserror::Error;
 
@@ -12,6 +13,30 @@ pub enum AcsError {
 
     #[error("unknown acs type {value}")]
     UnknownAcsType { value: u64 },
+
+    #[error("ACS dataset {year} {acs_type} is not available at {url}")]
+    DatasetUnavailable {
+        year: u64,
+        acs_type: AcsType,
+        url: String,
+    },
+
+    #[error("invalid ACS variable(s) for {year} {acs_type}: {details}")]
+    InvalidVariables {
+        year: u64,
+        acs_type: AcsType,
+        details: String,
+    },
+
+    #[error("ACS variables metadata from {url} is missing top-level 'variables' object")]
+    MissingVariablesObject { url: String },
+
+    #[error("I/O error ({context}): {source}")]
+    Io {
+        context: String,
+        #[source]
+        source: std::io::Error,
+    },
 
     #[error("failed to decode value as string: {value}")]
     ValueNotString { value: serde_json::Value },

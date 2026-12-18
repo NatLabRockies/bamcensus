@@ -1,20 +1,70 @@
+use crate::api::variables_api;
 use crate::error::AcsError;
-use crate::model::{AcsApiQueryParams, AcsValue, DeserializeGeoidFn};
+use crate::model::{AcsApiQueryParams, AcsType, AcsValue, AcsVariableRegistry, DeserializeGeoidFn};
 use bamcensus_core::model::identifier::Geoid;
+use bamcensus_core::ops::cache::DiskCache;
 use bamcensus_core::ops::http::{RetryClient, TransientError};
 use futures::{stream, StreamExt};
 use itertools::Itertools;
 use kdam::BarExt;
 use reqwest::StatusCode;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 const MAX_CONCURRENT_REQUESTS: usize = 8;
 
-/// sets up a run of ACS queries.
+/// Validates all queries against cached or fetched Census `variables.json` metadata,
+/// fetching each unique `(base_url, year, acs_type)` registry at most once.
+pub async fn validate_queries(
+    client: &RetryClient,
+    queries: &[AcsApiQueryParams],
+) -> Result<(), AcsError> {
+    validate_queries_with_cache(client, &DiskCache::default(), queries).await
+}
+
+/// Validates all queries using the provided [`DiskCache`] for variable metadata.
+pub async fn validate_queries_with_cache(
+    client: &RetryClient,
+    cache: &DiskCache,
+    queries: &[AcsApiQueryParams],
+) -> Result<(), AcsError> {
+    let mut registries: HashMap<(Option<&str>, u64, AcsType), AcsVariableRegistry> = HashMap::new();
+    for query in queries {
+        let key = (query.base_url.as_deref(), query.year, query.acs_type);
+        if let Some(registry) = registries.get(&key) {
+            registry.validate(&query.get_query)?;
+        } else {
+            let registry = variables_api::load_or_fetch_variables_with_cache(
+                client,
+                cache,
+                query.base_url.as_deref(),
+                query.year,
+                query.acs_type,
+            )
+            .await?;
+            registry.validate(&query.get_query)?;
+            registries.insert(key, registry);
+        }
+    }
+    Ok(())
+}
+
+/// sets up a run of ACS queries, validating variables once per unique dataset before dispatching.
 pub async fn batch_run(
     client: &RetryClient,
     queries: &[AcsApiQueryParams],
 ) -> Result<Vec<(Geoid, Vec<AcsValue>)>, AcsError> {
+    batch_run_with_cache(client, &DiskCache::default(), queries).await
+}
+
+/// sets up a run of ACS queries using the provided [`DiskCache`] for variable validation.
+pub async fn batch_run_with_cache(
+    client: &RetryClient,
+    cache: &DiskCache,
+    queries: &[AcsApiQueryParams],
+) -> Result<Vec<(Geoid, Vec<AcsValue>)>, AcsError> {
+    validate_queries_with_cache(client, cache, queries).await?;
+
     let pb_builder = kdam::BarBuilder::default()
         .total(queries.len())
         .desc("ACS API calls");
@@ -26,7 +76,7 @@ pub async fn batch_run(
         let pb = pb.clone();
         async move {
             let desc = params.build_url()?;
-            let res = run(client, params).await;
+            let res = run_unvalidated(client, params).await;
 
             // update progress bar
             let mut pb_update = pb.lock().map_err(|e| {
@@ -55,11 +105,29 @@ pub async fn batch_run(
     Ok(result)
 }
 
-/// sets up a run of an ACS query.
+/// sets up a run of an ACS query after validating its variables against `variables.json`.
+pub async fn run(
+    client: &RetryClient,
+    query: &AcsApiQueryParams,
+) -> Result<Vec<(Geoid, Vec<AcsValue>)>, AcsError> {
+    run_with_cache(client, &DiskCache::default(), query).await
+}
+
+/// sets up a run of an ACS query using the provided [`DiskCache`] for variable validation.
+pub async fn run_with_cache(
+    client: &RetryClient,
+    cache: &DiskCache,
+    query: &AcsApiQueryParams,
+) -> Result<Vec<(Geoid, Vec<AcsValue>)>, AcsError> {
+    validate_queries_with_cache(client, cache, std::slice::from_ref(query)).await?;
+    run_unvalidated(client, query).await
+}
+
+/// executes a single ACS query without running `variables.json` validation.
 ///
 /// todo: this is faster than not parallel but we could probably do better if we
 /// remove the awaits and let the coroutines do the work.
-pub async fn run(
+pub async fn run_unvalidated(
     client: &RetryClient,
     query: &AcsApiQueryParams,
 ) -> Result<Vec<(Geoid, Vec<AcsValue>)>, AcsError> {
@@ -317,7 +385,7 @@ mod tests {
         });
         let query = test_query(url)?;
 
-        let result = run(&client, &query).await;
+        let result = run_unvalidated(&client, &query).await;
         server.await?;
 
         assert_eq!(attempts.load(Ordering::SeqCst), 2);
@@ -340,11 +408,78 @@ mod tests {
         });
         let query = test_query(url)?;
 
-        let result = run(&client, &query).await;
+        let result = run_unvalidated(&client, &query).await;
         server.await?;
 
         assert_eq!(attempts.load(Ordering::SeqCst), 1);
         assert!(matches!(result, Err(AcsError::JsonParse { .. })));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn batch_run_validates_variables_and_fails_fast_before_data_requests(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use bamcensus_core::model::cache::{CacheConfig, CachePolicy};
+        use tempfile::TempDir;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let base_url = format!("http://{}", listener.local_addr()?);
+        let hits = Arc::new(AtomicUsize::new(0));
+        let server_hits = hits.clone();
+        let vars_body = r#"{"variables":{"NAME":{"label":"Geographic Area Name"},"B01001_001E":{"label":"Total"}}}"#;
+
+        let server = tokio::spawn(async move {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                return;
+            };
+            server_hits.fetch_add(1, Ordering::SeqCst);
+            let mut reader = BufReader::new(&mut socket);
+            let mut request_line = String::new();
+            let _ = reader.read_line(&mut request_line).await;
+            let mut line = String::new();
+            loop {
+                line.clear();
+                match reader.read_line(&mut line).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) if line == "\r\n" => break,
+                    Ok(_) => {}
+                }
+            }
+            assert!(request_line.contains("/variables.json"));
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                vars_body.len(),
+                vars_body
+            );
+            let _ = socket.write_all(response.as_bytes()).await;
+            let _ = socket.shutdown().await;
+        });
+
+        let dir = TempDir::new()?;
+        let cache = DiskCache::new(CacheConfig {
+            dir: Some(dir.path().to_path_buf()),
+            policy: CachePolicy::Use,
+            max_age_secs: None,
+        });
+        let client = RetryClient::new(RetryConfig::Disabled);
+        let for_query = AcsGeoidQuery::new(None, Some(GeoidType::State))?;
+        let bad_query = AcsApiQueryParams::new(
+            Some(base_url),
+            2022,
+            AcsType::FiveYear,
+            vec![String::from("NAME"), String::from("B01001_BAD")],
+            for_query,
+            None,
+        );
+
+        let err = batch_run_with_cache(&client, &cache, &[bad_query])
+            .await
+            .unwrap_err();
+        server.await?;
+
+        assert!(matches!(err, AcsError::InvalidVariables { .. }));
+        // Only /variables.json was fetched; no ACS data request was sent.
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
         Ok(())
     }
 }
