@@ -2,11 +2,14 @@ use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 use std::fmt::Display;
 
+/// LODES Origin-Destination (OD) file partition, keyed by workplace state.
 #[derive(Deserialize, Serialize, ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum OdPart {
+    /// Residents and jobs are both located in the queried workplace state.
     Main,
+    /// Out-of-state residents commuting into the queried workplace state.
     Aux,
 }
 

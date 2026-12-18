@@ -393,6 +393,12 @@ pub async fn run_region_with_options(
 }
 
 /// Run a LODES OD query combined with TIGER geography data for explicit GEOIDs.
+///
+/// LODES OD files are downloaded only for the states present in `geoids` (or all states when
+/// `geoids` is empty), then filtered by `od_join`. Because `OdPart::Aux` files are keyed by
+/// workplace state (out-of-state home, in-state work), querying a single state with `Aux` and
+/// `OdJoin::Origin` returns no rows, and `OdJoin::Both` returns only inbound flows into the
+/// queried state(s).
 pub async fn run_od(
     geoids: &[Geoid],
     agg_geoid_type: &Option<GeoidType>,
@@ -505,6 +511,12 @@ pub async fn run_od_with_options(
 }
 
 /// Run a LODES OD query for explicit GEOIDs or a polygonal region.
+///
+/// LODES OD files are downloaded only for the states overlapping `region` (or all states for an
+/// empty `RegionFilter::Geoids`), then filtered by `od_join`. Because `OdPart::Aux` files are
+/// keyed by workplace state (out-of-state home, in-state work), querying a single-state region
+/// with `Aux` and `OdJoin::Origin` returns no rows, and `OdJoin::Both` returns only inbound
+/// flows into the queried state(s).
 pub async fn run_od_region(
     region: &RegionFilter,
     agg_geoid_type: &Option<GeoidType>,

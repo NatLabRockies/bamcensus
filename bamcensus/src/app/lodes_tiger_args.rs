@@ -127,13 +127,16 @@ pub struct LodesTigerOdApi {
     /// LODES edition (OD currently supports LODES8 only)
     #[arg(long, default_value = "lodes8")]
     edition: LodesEdition,
-    /// OD part (main: in-state home and work; aux: out-of-state home, in-state work)
+    /// OD part, keyed by workplace state (main: in-state home and work; aux: out-of-state home,
+    /// in-state work). State files are downloaded only for states overlapping `--geoids` or `--polygon`.
     #[arg(long, default_value = "main")]
     part: OdPart,
     /// OD job type defined in LODES schema documentation
     #[arg(long, default_value = "jt00")]
     jobtype: LodesJobType,
-    /// which endpoint(s) to join with TIGER geometries (origin, destination, or both)
+    /// Which endpoint(s) to filter and join with TIGER geometries (origin, destination, or both).
+    /// Note: with `--part=aux` on a bounded region, `origin` yields no rows for a single state and
+    /// `both` returns only inbound flows into the queried state(s).
     #[arg(long, value_enum, default_value = "destination")]
     pub join: OdJoin,
     /// Fallback policy for handling unavailable state/year combinations

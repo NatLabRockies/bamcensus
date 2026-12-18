@@ -161,6 +161,8 @@ Queries LEHD Origin-Destination Employment Statistics (LODES) data, aggregates b
 
 **Subcommands:**
 - `wac`: Workplace Area Characteristics (WAC) data.
+- `od`: Origin-Destination (OD) commuter flows (LODES8 only).
+- `rac`: Residence Area Characteristics (RAC) data (LODES8 only).
 
 **WAC Arguments:**
 - `--geoids` (optional, mutually exclusive with `--polygon`): Comma-separated list of GEOIDs (defaults to all US states + DC if neither `--geoids` nor `--polygon` is supplied).
@@ -187,6 +189,18 @@ Queries LEHD Origin-Destination Employment Statistics (LODES) data, aggregates b
   --wac-segments=C000 \
   --fallback=try_2_years_back
 ```
+
+**OD Arguments & Scoping Semantics (`od`):**
+
+In addition to the common region, `--year`, `--edition`, `--jobtype`, `--output-resolution`, `--fallback`, and output flags, `od` accepts:
+- `--od-segments` (optional): Comma-separated OD job segments (`S000`, `SA01`–`SA03`, `SE01`–`SE03`, `SI01`–`SI03`; default: `S000`).
+- `--part` (optional): `main` (default; in-state home and work) or `aux` (out-of-state home, in-state work).
+- `--join` (optional): `destination` (default), `origin`, or `both` — selects which endpoint(s) are filtered by the queried region and joined to TIGER geometries.
+
+LODES OD files are downloaded **only for the states overlapping `--geoids` or `--polygon`** (or all states when no region filter is supplied). Because LODES `aux` files are keyed by **workplace state**:
+- `--part=aux --join=origin` on a single-state region returns 0 rows (all origins in that state's `aux` file are out-of-state); multi-state regions only capture inter-state flows between the queried states.
+- `--part=aux --join=both` returns inbound cross-state flows *into* the queried state(s) and omits outbound flows to unqueried states.
+- To retrieve all outbound `aux` flows from a state, omit `--geoids`/`--polygon` (querying all states) or query the destination states explicitly.
 
 ---
 
