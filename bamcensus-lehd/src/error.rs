@@ -23,6 +23,15 @@ pub enum LehdError {
         edition: LodesEdition,
     },
 
+    #[error("{edition} does not support checksums for verification (required by --strict flag)")]
+    UnsupportedChecksums { edition: LodesEdition },
+
+    #[error("LODES checksum file not found (required by --strict flag): {url}")]
+    ChecksumMissing { url: String },
+
+    #[error("invalid LODES checksum file at {url}: {reason}")]
+    InvalidChecksum { url: String, reason: String },
+
     #[error("{0}")]
     InvalidFallbackPolicy(String),
 

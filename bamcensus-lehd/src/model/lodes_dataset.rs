@@ -108,6 +108,14 @@ impl LodesDataset {
         }
     }
 
+    pub fn edition(&self) -> LodesEdition {
+        match self {
+            LodesDataset::OD { edition, .. }
+            | LodesDataset::RAC { edition, .. }
+            | LodesDataset::WAC { edition, .. } => *edition,
+        }
+    }
+
     pub fn with_year(&self, year: u64) -> Self {
         match *self {
             LodesDataset::OD {

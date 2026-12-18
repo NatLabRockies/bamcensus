@@ -1,7 +1,7 @@
 use crate::error::LehdError;
 use crate::model::{
-    FallbackPolicy, LodesQuery, OdJobSegment, OdRecord, OdRow, OdValue, RacRow, WacRow, WacSegment,
-    WacValue,
+    ChecksumPolicy, FallbackPolicy, LodesQuery, OdJobSegment, OdRecord, OdRow, OdValue, RacRow,
+    WacRow, WacSegment, WacValue,
 };
 use crate::ops::lodes_agg;
 use bamcensus_core::{
@@ -80,14 +80,131 @@ async fn fetch_gzip_bytes(client: &RetryClient, url: &str) -> Result<Option<Vec<
         .await
 }
 
+fn checksum_url(data_url: &str) -> Option<String> {
+    data_url
+        .strip_suffix(".csv.gz")
+        .map(|stem| format!("{stem}.csv.sha256sum"))
+}
+
+fn parse_sha256sum(url: &str, body: &str) -> Result<[u8; 32], LehdError> {
+    let hex_str = body
+        .split_whitespace()
+        .next()
+        .ok_or_else(|| LehdError::InvalidChecksum {
+            url: url.to_string(),
+            reason: "empty checksum file".to_string(),
+        })?;
+
+    if hex_str.len() != 64 {
+        return Err(LehdError::InvalidChecksum {
+            url: url.to_string(),
+            reason: format!("expected 64 hex characters, got {}", hex_str.len()),
+        });
+    }
+
+    let mut digest = [0u8; 32];
+    for (i, chunk) in hex_str.as_bytes().chunks_exact(2).enumerate() {
+        let pair = std::str::from_utf8(chunk).map_err(|e| LehdError::InvalidChecksum {
+            url: url.to_string(),
+            reason: format!("non-UTF-8 checksum bytes: {e}"),
+        })?;
+        digest[i] = u8::from_str_radix(pair, 16).map_err(|e| LehdError::InvalidChecksum {
+            url: url.to_string(),
+            reason: format!("invalid hex digit in checksum: {e}"),
+        })?;
+    }
+    Ok(digest)
+}
+
+async fn fetch_sha256_checksum(
+    client: &RetryClient,
+    url: &str,
+) -> Result<Option<[u8; 32]>, LehdError> {
+    client
+        .retry_transient(|| async move {
+            let res = client.inner().get(url).send().await.map_err(|source| {
+                TransientError::Transient(LehdError::HttpMiddleware {
+                    url: url.to_string(),
+                    source,
+                })
+            })?;
+
+            let status = res.status();
+            if status == 404 {
+                return Ok(None);
+            }
+            if status == 429 || status == 408 || status.is_server_error() {
+                return Err(TransientError::Transient(LehdError::HttpStatus {
+                    url: url.to_string(),
+                    status: status.as_u16(),
+                }));
+            }
+            if !status.is_success() {
+                return Err(TransientError::Permanent(LehdError::HttpStatus {
+                    url: url.to_string(),
+                    status: status.as_u16(),
+                }));
+            }
+
+            let text = res.text().await.map_err(|source| {
+                TransientError::Transient(LehdError::Http {
+                    url: url.to_string(),
+                    source,
+                })
+            })?;
+            parse_sha256sum(url, &text)
+                .map(Some)
+                .map_err(TransientError::Permanent)
+        })
+        .await
+}
+
+async fn fetch_gzip_and_checksum(
+    client: &RetryClient,
+    url: &str,
+    checksum_policy: ChecksumPolicy,
+) -> Result<Option<(Vec<u8>, Option<[u8; 32]>)>, LehdError> {
+    let checksum_url_opt = checksum_url(url);
+    let (gzip_res, checksum_res) = match checksum_url_opt.as_deref() {
+        Some(c_url) => {
+            let (g, c) = tokio::join!(
+                fetch_gzip_bytes(client, url),
+                fetch_sha256_checksum(client, c_url),
+            );
+            (g, Some(c))
+        }
+        None => (fetch_gzip_bytes(client, url).await, None),
+    };
+
+    let Some(gzip_bytes) = gzip_res? else {
+        return Ok(None);
+    };
+
+    let expected_sha256 = match (checksum_res, checksum_url_opt) {
+        (Some(res), Some(c_url)) => match res? {
+            Some(digest) => Some(digest),
+            None if checksum_policy.is_strict() => {
+                return Err(LehdError::ChecksumMissing { url: c_url });
+            }
+            None => None,
+        },
+        _ => None,
+    };
+
+    Ok(Some((gzip_bytes, expected_sha256)))
+}
+
 /// Attempts to fetch and parse a single LODES WAC or RAC dataset from a URL.
 async fn try_fetch_area_data(
     client: &RetryClient,
     url: &str,
     wac_segments: &[WacSegment],
     kind: AreaKind,
+    checksum_policy: ChecksumPolicy,
 ) -> Result<Option<Vec<(Geoid, Vec<WacValue>)>>, LehdError> {
-    let Some(gzip_bytes) = fetch_gzip_bytes(client, url).await? else {
+    let Some((gzip_bytes, _expected_sha256)) =
+        fetch_gzip_and_checksum(client, url, checksum_policy).await?
+    else {
         return Ok(None);
     };
 
@@ -125,8 +242,11 @@ async fn try_fetch_od_data(
     client: &RetryClient,
     url: &str,
     od_segments: &[OdJobSegment],
+    checksum_policy: ChecksumPolicy,
 ) -> Result<Option<Vec<OdRecord>>, LehdError> {
-    let Some(gzip_bytes) = fetch_gzip_bytes(client, url).await? else {
+    let Some((gzip_bytes, _expected_sha256)) =
+        fetch_gzip_and_checksum(client, url, checksum_policy).await?
+    else {
         return Ok(None);
     };
 
@@ -152,7 +272,14 @@ async fn try_fetch_lodes_data(
     url: &str,
     wac_segments: &[WacSegment],
 ) -> Result<Option<Vec<(Geoid, Vec<WacValue>)>>, LehdError> {
-    try_fetch_area_data(client, url, wac_segments, AreaKind::Wac).await
+    try_fetch_area_data(
+        client,
+        url,
+        wac_segments,
+        AreaKind::Wac,
+        ChecksumPolicy::BestEffort,
+    )
+    .await
 }
 
 /// Applies the fallback policy to a structured LODES query.
@@ -256,6 +383,27 @@ pub async fn run_wac_with_fallback_and_metadata(
     agg: Option<(GeoidType, NumericAggregation)>,
     fallback_policy: FallbackPolicy,
 ) -> Result<LodesWacResponse, LehdError> {
+    run_wac_with_options(
+        client,
+        queries,
+        wac_segments,
+        agg,
+        fallback_policy,
+        ChecksumPolicy::BestEffort,
+    )
+    .await
+}
+
+/// Run WAC queries with explicit fallback and checksum verification policies while preserving
+/// the successful year for each state.
+pub async fn run_wac_with_options(
+    client: &RetryClient,
+    queries: &[LodesQuery],
+    wac_segments: &[WacSegment],
+    agg: Option<(GeoidType, NumericAggregation)>,
+    fallback_policy: FallbackPolicy,
+    checksum_policy: ChecksumPolicy,
+) -> Result<LodesWacResponse, LehdError> {
     run_area_queries(
         client,
         queries,
@@ -264,6 +412,7 @@ pub async fn run_wac_with_fallback_and_metadata(
         fallback_policy,
         true,
         AreaKind::Wac,
+        checksum_policy,
     )
     .await
 }
@@ -301,6 +450,7 @@ pub async fn run_rac_with_fallback(
         fallback_policy,
         false,
         AreaKind::Rac,
+        ChecksumPolicy::BestEffort,
     )
     .await?
     .rows)
@@ -314,6 +464,27 @@ pub async fn run_rac_with_fallback_and_metadata(
     agg: Option<(GeoidType, NumericAggregation)>,
     fallback_policy: FallbackPolicy,
 ) -> Result<LodesWacResponse, LehdError> {
+    run_rac_with_options(
+        client,
+        queries,
+        rac_segments,
+        agg,
+        fallback_policy,
+        ChecksumPolicy::BestEffort,
+    )
+    .await
+}
+
+/// Run RAC queries with explicit fallback and checksum verification policies while preserving
+/// the successful year for each state.
+pub async fn run_rac_with_options(
+    client: &RetryClient,
+    queries: &[LodesQuery],
+    rac_segments: &[WacSegment],
+    agg: Option<(GeoidType, NumericAggregation)>,
+    fallback_policy: FallbackPolicy,
+    checksum_policy: ChecksumPolicy,
+) -> Result<LodesWacResponse, LehdError> {
     run_area_queries(
         client,
         queries,
@@ -322,6 +493,7 @@ pub async fn run_rac_with_fallback_and_metadata(
         fallback_policy,
         true,
         AreaKind::Rac,
+        checksum_policy,
     )
     .await
 }
@@ -352,9 +524,17 @@ pub async fn run_od_with_fallback(
     fallback_policy: FallbackPolicy,
 ) -> Result<Vec<OdRecord>, LehdError> {
     Ok(
-        run_od_queries(client, queries, od_segments, agg, fallback_policy, false)
-            .await?
-            .rows,
+        run_od_queries(
+            client,
+            queries,
+            od_segments,
+            agg,
+            fallback_policy,
+            false,
+            ChecksumPolicy::BestEffort,
+        )
+        .await?
+        .rows,
     )
 }
 
@@ -366,7 +546,52 @@ pub async fn run_od_with_fallback_and_metadata(
     agg: Option<(GeoidType, NumericAggregation)>,
     fallback_policy: FallbackPolicy,
 ) -> Result<LodesOdResponse, LehdError> {
-    run_od_queries(client, queries, od_segments, agg, fallback_policy, true).await
+    run_od_with_options(
+        client,
+        queries,
+        od_segments,
+        agg,
+        fallback_policy,
+        ChecksumPolicy::BestEffort,
+    )
+    .await
+}
+
+/// Run OD queries with explicit fallback and checksum verification policies while preserving
+/// the successful source year for each workplace state.
+pub async fn run_od_with_options(
+    client: &RetryClient,
+    queries: &[LodesQuery],
+    od_segments: &[OdJobSegment],
+    agg: Option<(GeoidType, NumericAggregation)>,
+    fallback_policy: FallbackPolicy,
+    checksum_policy: ChecksumPolicy,
+) -> Result<LodesOdResponse, LehdError> {
+    run_od_queries(
+        client,
+        queries,
+        od_segments,
+        agg,
+        fallback_policy,
+        true,
+        checksum_policy,
+    )
+    .await
+}
+
+fn validate_checksum_support(
+    queries: &[LodesQuery],
+    checksum_policy: ChecksumPolicy,
+) -> Result<(), LehdError> {
+    if checksum_policy.is_strict() {
+        for query in queries {
+            let edition = query.dataset.edition();
+            if !edition.supports_checksums() {
+                return Err(LehdError::UnsupportedChecksums { edition });
+            }
+        }
+    }
+    Ok(())
 }
 
 async fn run_wac_queries(
@@ -385,10 +610,12 @@ async fn run_wac_queries(
         fallback_policy,
         preserve_years,
         AreaKind::Wac,
+        ChecksumPolicy::BestEffort,
     )
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_area_queries(
     client: &RetryClient,
     queries: &[LodesQuery],
@@ -397,7 +624,9 @@ async fn run_area_queries(
     fallback_policy: FallbackPolicy,
     preserve_years: bool,
     kind: AreaKind,
+    checksum_policy: ChecksumPolicy,
 ) -> Result<LodesWacResponse, LehdError> {
+    validate_checksum_support(queries, checksum_policy)?;
     // setup progress bar
     let pb_builder = kdam::BarBuilder::default()
         .total(queries.len())
@@ -413,7 +642,7 @@ async fn run_area_queries(
         let pb = pb.clone();
         async move {
             let result = run_with_fallback(query, fallback_policy, |url| async move {
-                try_fetch_area_data(client, &url, wac_segments, kind).await
+                try_fetch_area_data(client, &url, wac_segments, kind, checksum_policy).await
             })
             .await;
 
@@ -491,7 +720,9 @@ async fn run_od_queries(
     agg: Option<(GeoidType, NumericAggregation)>,
     fallback_policy: FallbackPolicy,
     preserve_years: bool,
+    checksum_policy: ChecksumPolicy,
 ) -> Result<LodesOdResponse, LehdError> {
+    validate_checksum_support(queries, checksum_policy)?;
     let pb_builder = kdam::BarBuilder::default()
         .total(queries.len())
         .desc("LODES OD downloads");
@@ -505,7 +736,7 @@ async fn run_od_queries(
         let pb = pb.clone();
         async move {
             let result = run_with_fallback(query, fallback_policy, |url| async move {
-                try_fetch_od_data(client, &url, od_segments).await
+                try_fetch_od_data(client, &url, od_segments, checksum_policy).await
             })
             .await;
 

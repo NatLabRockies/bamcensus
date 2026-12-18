@@ -8,8 +8,8 @@ use bamcensus_core::model::spatial::RegionFilter;
 use bamcensus_core::ops::http::RetryClient;
 use bamcensus_lehd::api::lodes_api;
 use bamcensus_lehd::model::{
-    FallbackPolicy, LodesDataset, LodesEdition, LodesQuery, OdJobSegment, OdRecord, WacSegment,
-    WacValue,
+    ChecksumPolicy, FallbackPolicy, LodesDataset, LodesEdition, LodesQuery, OdJobSegment, OdRecord,
+    WacSegment, WacValue,
 };
 use bamcensus_lehd::LehdError;
 use bamcensus_tiger::model::{TigerFeature, TigerResourceBuilder};
@@ -155,10 +155,42 @@ pub async fn run_with_options(
     fallback_policy: FallbackPolicy,
     keep_tiger_fields: bool,
 ) -> Result<LodesTigerResponse, BamcensusError> {
+    run_with_checksum_policy(
+        client,
+        geoids,
+        agg_geoid_type,
+        wac_segments,
+        dataset,
+        fallback_policy,
+        keep_tiger_fields,
+        ChecksumPolicy::BestEffort,
+    )
+    .await
+}
+
+/// Run a GEOID query using the supplied client with explicit TIGER field retention and
+/// LODES checksum verification policy.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_with_checksum_policy(
+    client: &RetryClient,
+    geoids: &[Geoid],
+    agg_geoid_type: &Option<GeoidType>,
+    wac_segments: &[WacSegment],
+    dataset: &LodesDataset,
+    fallback_policy: FallbackPolicy,
+    keep_tiger_fields: bool,
+    checksum_policy: ChecksumPolicy,
+) -> Result<LodesTigerResponse, BamcensusError> {
     if matches!(dataset, LodesDataset::OD { .. }) {
         return Err(BamcensusError::UnsupportedQuery(
             "use run_od_with_options for LODES OD datasets".to_string(),
         ));
+    }
+    if checksum_policy.is_strict() && !dataset.edition().supports_checksums() {
+        return Err(LehdError::UnsupportedChecksums {
+            edition: dataset.edition(),
+        }
+        .into());
     }
     if let LodesDataset::RAC { edition, .. } = dataset {
         if *edition != LodesEdition::Lodes8 {
@@ -192,22 +224,24 @@ pub async fn run_with_options(
     // execute LODES downloads with fallback policy
     let lodes_response = match dataset {
         LodesDataset::WAC { .. } => {
-            lodes_api::run_wac_with_fallback_and_metadata(
+            lodes_api::run_wac_with_options(
                 client,
                 &lodes_queries,
                 wac_segments,
                 agg,
                 fallback_policy,
+                checksum_policy,
             )
             .await?
         }
         LodesDataset::RAC { .. } => {
-            lodes_api::run_rac_with_fallback_and_metadata(
+            lodes_api::run_rac_with_options(
                 client,
                 &lodes_queries,
                 wac_segments,
                 agg,
                 fallback_policy,
+                checksum_policy,
             )
             .await?
         }
@@ -297,6 +331,32 @@ pub async fn run_region_with_options(
     fallback_policy: FallbackPolicy,
     keep_tiger_fields: bool,
 ) -> Result<LodesTigerResponse, BamcensusError> {
+    run_region_with_checksum_policy(
+        client,
+        region,
+        agg_geoid_type,
+        wac_segments,
+        dataset,
+        fallback_policy,
+        keep_tiger_fields,
+        ChecksumPolicy::BestEffort,
+    )
+    .await
+}
+
+/// Query a region using the supplied client with explicit TIGER field retention and
+/// LODES checksum verification policy.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_region_with_checksum_policy(
+    client: &RetryClient,
+    region: &RegionFilter,
+    agg_geoid_type: &Option<GeoidType>,
+    wac_segments: &[WacSegment],
+    dataset: &LodesDataset,
+    fallback_policy: FallbackPolicy,
+    keep_tiger_fields: bool,
+    checksum_policy: ChecksumPolicy,
+) -> Result<LodesTigerResponse, BamcensusError> {
     let RegionFilter::Geometry {
         geometry,
         predicate,
@@ -305,7 +365,7 @@ pub async fn run_region_with_options(
         let RegionFilter::Geoids(geoids) = region else {
             unreachable!()
         };
-        return run_with_options(
+        return run_with_checksum_policy(
             client,
             geoids,
             agg_geoid_type,
@@ -313,9 +373,16 @@ pub async fn run_region_with_options(
             dataset,
             fallback_policy,
             keep_tiger_fields,
+            checksum_policy,
         )
         .await;
     };
+    if checksum_policy.is_strict() && !dataset.edition().supports_checksums() {
+        return Err(LehdError::UnsupportedChecksums {
+            edition: dataset.edition(),
+        }
+        .into());
+    }
     match dataset {
         LodesDataset::WAC { .. } => {}
         LodesDataset::RAC { edition, .. } => {
@@ -355,22 +422,24 @@ pub async fn run_region_with_options(
     let agg = agg_geoid_type.map(|g| (g, bamcensus_core::ops::agg::NumericAggregation::Sum));
     let response = match dataset {
         LodesDataset::WAC { .. } => {
-            lodes_api::run_wac_with_fallback_and_metadata(
+            lodes_api::run_wac_with_options(
                 client,
                 &queries,
                 wac_segments,
                 agg,
                 fallback_policy,
+                checksum_policy,
             )
             .await?
         }
         LodesDataset::RAC { .. } => {
-            lodes_api::run_rac_with_fallback_and_metadata(
+            lodes_api::run_rac_with_options(
                 client,
                 &queries,
                 wac_segments,
                 agg,
                 fallback_policy,
+                checksum_policy,
             )
             .await?
         }
@@ -455,7 +524,41 @@ pub async fn run_od_with_options(
     fallback_policy: FallbackPolicy,
     keep_tiger_fields: bool,
 ) -> Result<LodesOdTigerResponse, BamcensusError> {
+    run_od_with_checksum_policy(
+        client,
+        geoids,
+        agg_geoid_type,
+        od_segments,
+        dataset,
+        od_join,
+        fallback_policy,
+        keep_tiger_fields,
+        ChecksumPolicy::BestEffort,
+    )
+    .await
+}
+
+/// Run an OD GEOID query using the supplied client with explicit TIGER field retention and
+/// LODES checksum verification policy.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_od_with_checksum_policy(
+    client: &RetryClient,
+    geoids: &[Geoid],
+    agg_geoid_type: &Option<GeoidType>,
+    od_segments: &[OdJobSegment],
+    dataset: &LodesDataset,
+    od_join: OdJoin,
+    fallback_policy: FallbackPolicy,
+    keep_tiger_fields: bool,
+    checksum_policy: ChecksumPolicy,
+) -> Result<LodesOdTigerResponse, BamcensusError> {
     validate_od_dataset(dataset)?;
+    if checksum_policy.is_strict() && !dataset.edition().supports_checksums() {
+        return Err(LehdError::UnsupportedChecksums {
+            edition: dataset.edition(),
+        }
+        .into());
+    }
 
     let filter_geoids = match geoids.len() {
         0 => Geoid::all_states(),
@@ -473,12 +576,13 @@ pub async fn run_od_with_options(
 
     let agg_fn = bamcensus_core::ops::agg::NumericAggregation::Sum;
     let agg = agg_geoid_type.map(|g| (g, agg_fn));
-    let lodes_response = lodes_api::run_od_with_fallback_and_metadata(
+    let lodes_response = lodes_api::run_od_with_options(
         client,
         &lodes_queries,
         od_segments,
         agg,
         fallback_policy,
+        checksum_policy,
     )
     .await?;
 
@@ -573,6 +677,34 @@ pub async fn run_od_region_with_options(
     fallback_policy: FallbackPolicy,
     keep_tiger_fields: bool,
 ) -> Result<LodesOdTigerResponse, BamcensusError> {
+    run_od_region_with_checksum_policy(
+        client,
+        region,
+        agg_geoid_type,
+        od_segments,
+        dataset,
+        od_join,
+        fallback_policy,
+        keep_tiger_fields,
+        ChecksumPolicy::BestEffort,
+    )
+    .await
+}
+
+/// Query an OD region using the supplied client with explicit TIGER field retention and
+/// LODES checksum verification policy.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_od_region_with_checksum_policy(
+    client: &RetryClient,
+    region: &RegionFilter,
+    agg_geoid_type: &Option<GeoidType>,
+    od_segments: &[OdJobSegment],
+    dataset: &LodesDataset,
+    od_join: OdJoin,
+    fallback_policy: FallbackPolicy,
+    keep_tiger_fields: bool,
+    checksum_policy: ChecksumPolicy,
+) -> Result<LodesOdTigerResponse, BamcensusError> {
     let RegionFilter::Geometry {
         geometry,
         predicate,
@@ -581,7 +713,7 @@ pub async fn run_od_region_with_options(
         let RegionFilter::Geoids(geoids) = region else {
             unreachable!()
         };
-        return run_od_with_options(
+        return run_od_with_checksum_policy(
             client,
             geoids,
             agg_geoid_type,
@@ -590,11 +722,18 @@ pub async fn run_od_region_with_options(
             od_join,
             fallback_policy,
             keep_tiger_fields,
+            checksum_policy,
         )
         .await;
     };
 
     validate_od_dataset(dataset)?;
+    if checksum_policy.is_strict() && !dataset.edition().supports_checksums() {
+        return Err(LehdError::UnsupportedChecksums {
+            edition: dataset.edition(),
+        }
+        .into());
+    }
     let target = agg_geoid_type.unwrap_or(GeoidType::Block);
     if matches!(target, GeoidType::Place | GeoidType::CountySubdivision) {
         return Err(BamcensusError::UnsupportedQuery(format!(
@@ -622,12 +761,13 @@ pub async fn run_od_region_with_options(
         });
     }
     let agg = agg_geoid_type.map(|g| (g, bamcensus_core::ops::agg::NumericAggregation::Sum));
-    let response = lodes_api::run_od_with_fallback_and_metadata(
+    let response = lodes_api::run_od_with_options(
         client,
         &queries,
         od_segments,
         agg,
         fallback_policy,
+        checksum_policy,
     )
     .await?;
 
