@@ -1,6 +1,6 @@
 use crate::error::{BamcensusError, JoinError};
 use crate::model::acs_tiger_row::AcsTigerRow;
-use bamcensus_acs::api::acs_api;
+use bamcensus_acs::api::{acs_api, variables_api};
 use bamcensus_acs::model::{AcsApiQueryParams, AcsGeoidQuery, AcsType, AcsValue};
 use bamcensus_core::model::identifier::{Geoid, GeoidType};
 use bamcensus_core::model::spatial::RegionFilter;
@@ -181,6 +181,14 @@ pub async fn run_region_with_client(
                     "ACS does not support block-level queries".to_string(),
                 ));
             }
+            let registry = variables_api::load_or_fetch_variables(
+                client,
+                params.base_url.as_deref(),
+                params.year,
+                params.acs_type,
+            )
+            .await?;
+            registry.validate(&params.acs_get_query)?;
             let builder = TigerResourceBuilder::new(params.year)?;
             let mut resolved = spatial_resolver::resolve_polygon_with_options(
                 client,
