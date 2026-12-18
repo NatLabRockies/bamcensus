@@ -179,6 +179,7 @@ Queries LEHD Origin-Destination Employment Statistics (LODES) data, aggregates b
 - `--output-file` (optional): Output file path (default: derived from LODES dataset arguments).
 - `--output-format` (optional): `csv`, `geo-json` (alias `geojson`), or `shapefile` (alias `shp`). Inferred from `--output-file` extension if omitted; defaults to `csv`.
 - `--keep-tiger-fields` (optional): Retain all TIGER/Line DBF attributes on output rows/features (colliding names are prefixed with `tiger_`).
+- `--strict` (optional): Require SHA-256 checksum verification against `.csv.sha256sum` files for each LODES download (available on `wac`, `rac`, and `od`). Fails if a checksum file is missing (HTTP 404) or if `--edition` is `lodes7` or earlier (which do not publish checksums). Without `--strict`, checksums are still verified when `.csv.sha256sum` is present and skipped on 404.
 
 **Example:**
 ```sh
@@ -187,7 +188,8 @@ Queries LEHD Origin-Destination Employment Statistics (LODES) data, aggregates b
   --year=2020 \
   --output-resolution=census-tract \
   --wac-segments=C000 \
-  --fallback=try_2_years_back
+  --fallback=try_2_years_back \
+  --strict
 ```
 
 **OD Arguments & Scoping Semantics (`od`):**
