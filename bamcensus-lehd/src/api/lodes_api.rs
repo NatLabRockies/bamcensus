@@ -36,79 +36,6 @@ pub struct LodesOdResponse {
     pub selected_years: BTreeMap<String, u64>,
 }
 
-async fn try_fetch_area_data(
-    client: &RetryClient,
-    url: &str,
-    wac_segments: &[WacSegment],
-    kind: AreaKind,
-    checksum_policy: ChecksumPolicy,
-) -> Result<Option<Vec<(Geoid, Vec<WacValue>)>>, LehdError> {
-    fetch_and_verify(client, url, checksum_policy, |gzip_bytes, expected| {
-        decode_area_csv(gzip_bytes, expected, url, wac_segments, kind)
-    })
-    .await
-}
-
-async fn try_fetch_od_data(
-    client: &RetryClient,
-    url: &str,
-    od_segments: &[OdJobSegment],
-    checksum_policy: ChecksumPolicy,
-) -> Result<Option<Vec<OdRecord>>, LehdError> {
-    fetch_and_verify(client, url, checksum_policy, |gzip_bytes, expected| {
-        decode_od_csv(gzip_bytes, expected, url, od_segments)
-    })
-    .await
-}
-
-/// Applies the fallback policy to a structured LODES query.
-async fn run_with_fallback<T, F, Fut>(
-    query: &LodesQuery,
-    fallback_policy: FallbackPolicy,
-    fetch_fn: F,
-) -> Result<Option<(u64, T)>, LehdError>
-where
-    F: Fn(String) -> Fut,
-    Fut: std::future::Future<Output = Result<Option<T>, LehdError>>,
-{
-    let base_year = query.year();
-    let candidate_years = fallback_policy.candidate_years(base_year);
-
-    for year in candidate_years {
-        let candidate_query = query.with_year(year);
-        let url = match candidate_query.to_uri() {
-            Ok(url) => url,
-            Err(LehdError::UnavailableStateYear { .. }) => {
-                // Statically known unavailable state/year combination, continue to next fallback candidate
-                continue;
-            }
-            Err(e) => return Err(e),
-        };
-        match fetch_fn(url).await {
-            Ok(Some(data)) => {
-                if year != base_year {
-                    eprintln!(
-                        "LODES data for year {} not available; using {} instead",
-                        base_year, year
-                    );
-                }
-                return Ok(Some((year, data)));
-            }
-            Ok(None) => {
-                // 404, continue to next fallback candidate
-                continue;
-            }
-            Err(e) => {
-                // Fatal error, don't retry
-                return Err(e);
-            }
-        }
-    }
-
-    // All candidates exhausted without success
-    Ok(None)
-}
-
 /// runs a set of LODES queries. each required LODES file is collected in
 /// memory and deserialized into rows of Geoids with WacValues for each
 /// requested WacSegment. the entire dataset is aggregated to the requested
@@ -568,3 +495,76 @@ async fn run_od_queries(
     })
 }
 
+
+async fn try_fetch_area_data(
+    client: &RetryClient,
+    url: &str,
+    wac_segments: &[WacSegment],
+    kind: AreaKind,
+    checksum_policy: ChecksumPolicy,
+) -> Result<Option<Vec<(Geoid, Vec<WacValue>)>>, LehdError> {
+    fetch_and_verify(client, url, checksum_policy, |gzip_bytes, expected| {
+        decode_area_csv(gzip_bytes, expected, url, wac_segments, kind)
+    })
+    .await
+}
+
+async fn try_fetch_od_data(
+    client: &RetryClient,
+    url: &str,
+    od_segments: &[OdJobSegment],
+    checksum_policy: ChecksumPolicy,
+) -> Result<Option<Vec<OdRecord>>, LehdError> {
+    fetch_and_verify(client, url, checksum_policy, |gzip_bytes, expected| {
+        decode_od_csv(gzip_bytes, expected, url, od_segments)
+    })
+    .await
+}
+
+/// Applies the fallback policy to a structured LODES query.
+async fn run_with_fallback<T, F, Fut>(
+    query: &LodesQuery,
+    fallback_policy: FallbackPolicy,
+    fetch_fn: F,
+) -> Result<Option<(u64, T)>, LehdError>
+where
+    F: Fn(String) -> Fut,
+    Fut: std::future::Future<Output = Result<Option<T>, LehdError>>,
+{
+    let base_year = query.year();
+    let candidate_years = fallback_policy.candidate_years(base_year);
+
+    for year in candidate_years {
+        let candidate_query = query.with_year(year);
+        let url = match candidate_query.to_uri() {
+            Ok(url) => url,
+            Err(LehdError::UnavailableStateYear { .. }) => {
+                // Statically known unavailable state/year combination, continue to next fallback candidate
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        match fetch_fn(url).await {
+            Ok(Some(data)) => {
+                if year != base_year {
+                    eprintln!(
+                        "LODES data for year {} not available; using {} instead",
+                        base_year, year
+                    );
+                }
+                return Ok(Some((year, data)));
+            }
+            Ok(None) => {
+                // 404, continue to next fallback candidate
+                continue;
+            }
+            Err(e) => {
+                // Fatal error, don't retry
+                return Err(e);
+            }
+        }
+    }
+
+    // All candidates exhausted without success
+    Ok(None)
+}
