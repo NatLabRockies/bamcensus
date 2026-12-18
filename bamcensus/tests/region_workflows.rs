@@ -76,7 +76,7 @@ fn polygon_acs_joins_cached_geometries_and_filters_wildcard_results() {
             let base_url = format!("http://{}", listener.local_addr().unwrap());
             let server = tokio::spawn(async move {
                 let mut requests = Vec::new();
-                for attempt in 0..6 {
+                for attempt in 0..7 {
                     let (mut socket, _) = listener.accept().await.unwrap();
                     let mut reader = BufReader::new(&mut socket);
                     let mut line = String::new();
@@ -87,13 +87,18 @@ fn polygon_acs_joins_cached_geometries_and_filters_wildcard_results() {
                         assert!(reader.read_line(&mut line).await.unwrap() > 0);
                         if line == "\r\n" { break; }
                     }
-                    let header = r#"[["NAME","B01001_001E","state","county","tract"],["selected","10","08","031","000100"]"#;
-                    let body = if requests.last().unwrap().contains("tract:*") {
-                        format!(r#"{header},["excluded","20","08","031","000200"]]"#)
+                    let req = requests.last().unwrap();
+                    let body = if req.contains("/variables.json") {
+                        r#"{"variables":{"NAME":{"label":"Geographic Area Name"},"B01001_001E":{"label":"Total"}}}"#.to_string()
                     } else {
-                        format!("{header}]")
+                        let header = r#"[["NAME","B01001_001E","state","county","tract"],["selected","10","08","031","000100"]"#;
+                        if req.contains("tract:*") {
+                            format!(r#"{header},["excluded","20","08","031","000200"]]"#)
+                        } else {
+                            format!("{header}]")
+                        }
                     };
-                    let response = if matches!(attempt, 0 | 1 | 3 | 4) {
+                    let response = if matches!(attempt, 0 | 2 | 4 | 5) {
                         "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
                     } else {
                         format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
@@ -135,11 +140,11 @@ fn polygon_acs_joins_cached_geometries_and_filters_wildcard_results() {
             assert_eq!(explicit.join_dataset[0].geometry, spatial.join_dataset[0].geometry);
             assert_eq!(explicit.join_dataset[1].acs_value.value, spatial.join_dataset[1].acs_value.value);
             let requests = tokio::time::timeout(Duration::from_secs(5), server).await.unwrap().unwrap();
-            assert_eq!(requests.len(), 6);
-            assert!(requests[..3].iter().all(|request| request.contains("&for=tract:*&in=state:08&in=county:031")));
-            assert!(requests[3..].iter().all(|request| request.contains("&for=tract:000100&in=state:08&in=county:031")));
+            assert_eq!(requests.len(), 7);
+            assert!(requests[0..2].iter().all(|request| request.contains("/variables.json")));
+            assert!(requests[2..4].iter().all(|request| request.contains("&for=tract:*&in=state:08&in=county:031")));
+            assert!(requests[4..].iter().all(|request| request.contains("&for=tract:000100&in=state:08&in=county:031")));
 
-            params.base_url = Some("http://127.0.0.1:1".to_string());
             params.region = region(square(6.0, 6.0, 7.0, 7.0), SpatialPredicate::Within);
             params.output_resolution = Some(GeoidType::CensusTract);
             let empty = acs_tiger::run_region(&params).await.unwrap();

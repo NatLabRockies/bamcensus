@@ -144,6 +144,34 @@ class TestBamcensusPythonAdapter(unittest.TestCase):
             self.assertEqual(od_df["origin"].tolist(), ["08059"])
             self.assertEqual(od_df["destination"].tolist(), ["08031"])
 
+    def test_acs_variable_search_and_validation_wrappers(self):
+        with patch.object(bamcensus, "_require_api") as mock_api:
+            mock_api.return_value.search_acs_variables_python.return_value = [
+                {
+                    "name": "B01001_001E",
+                    "label": "Estimate!!Total:",
+                    "concept": "Sex by Age",
+                    "group": "B01001",
+                    "predicate_type": "int",
+                }
+            ]
+            hits = bamcensus.search_acs_variables(2023, "Sex by Age", acs_type="five_year", limit=10)
+            self.assertEqual(len(hits), 1)
+            self.assertEqual(hits[0]["name"], "B01001_001E")
+            mock_api.return_value.search_acs_variables_python.assert_called_once_with(
+                2023, "Sex by Age", "five_year", 10
+            )
+
+            bamcensus.validate_acs_variables(2023, "NAME, B01001_001E", acs_type="acs5")
+            mock_api.return_value.validate_acs_variables_python.assert_called_once_with(
+                2023, ["NAME", "B01001_001E"], "acs5"
+            )
+
+            bamcensus.validate_acs_variables(2023, ["NAME", "B01001_001E"])
+            mock_api.return_value.validate_acs_variables_python.assert_called_with(
+                2023, ["NAME", "B01001_001E"], "five_year"
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

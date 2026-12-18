@@ -1,10 +1,12 @@
-use crate::error::bamcensus_err_to_py;
+use crate::error::{bamcensus_err_to_py, classify_acs_err};
 use crate::py_args::{
     get_opt_bool, get_opt_string, get_opt_string_deserializable, get_output_resolution,
     get_raw_comma_separated, get_region_filter, insert_tiger_attributes,
 };
 use bamcensus::app::acs_tiger::{self, AcsRegionQueryParams};
+use bamcensus_acs::api::variables_api;
 use bamcensus_acs::model::AcsType;
+use bamcensus_core::ops::http::RetryClient;
 use geozero::ToWkt;
 use itertools::Itertools;
 use pyo3::types::PyDict;
@@ -118,4 +120,94 @@ pub fn run_acs_tiger_python<'a>(
         })
         .collect::<PyResult<Vec<_>>>()?;
     PyList::new(py, vals)
+}
+
+fn parse_acs_type(raw: Option<&str>) -> PyResult<AcsType> {
+    let Some(val) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(AcsType::FiveYear);
+    };
+    match val.to_ascii_lowercase().as_str() {
+        "one_year" | "one-year" | "oneyear" | "acs1" | "1" => Ok(AcsType::OneYear),
+        "five_year" | "five-year" | "fiveyear" | "acs5" | "5" => Ok(AcsType::FiveYear),
+        _ => Err(PyValueError::new_err(format!(
+            "unknown acs_type '{val}'; expected 'five_year'/'acs5' or 'one_year'/'acs1'"
+        ))),
+    }
+}
+
+fn acs_err_to_py(err: bamcensus_acs::AcsError) -> PyErr {
+    let kind = classify_acs_err(&err);
+    let msg = err.to_string();
+    match kind {
+        crate::error::PyErrorKind::Value => PyValueError::new_err(msg),
+        crate::error::PyErrorKind::Io => pyo3::exceptions::PyIOError::new_err(msg),
+        crate::error::PyErrorKind::Connection => pyo3::exceptions::PyConnectionError::new_err(msg),
+        crate::error::PyErrorKind::Runtime => PyRuntimeError::new_err(msg),
+    }
+}
+
+#[pyfunction]
+#[pyo3(signature = (year, query="", acs_type=None, limit=25))]
+pub fn search_acs_variables_python<'a>(
+    year: u64,
+    query: &str,
+    acs_type: Option<&str>,
+    limit: usize,
+    py: Python<'a>,
+) -> PyResult<Bound<'a, PyList>> {
+    let acs_type = parse_acs_type(acs_type)?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| {
+            PyRuntimeError::new_err(format!("failure creating async rust tokio runtime: {e}"))
+        })?;
+
+    let client = RetryClient::default();
+    let registry = runtime
+        .block_on(variables_api::load_or_fetch_variables(
+            &client, None, year, acs_type,
+        ))
+        .map_err(acs_err_to_py)?;
+
+    let hits = registry
+        .search(query, limit)
+        .into_iter()
+        .map(|(name, meta)| {
+            let dict = PyDict::new(py);
+            dict.set_item("name", name)?;
+            dict.set_item("label", &meta.label)?;
+            dict.set_item("concept", meta.concept.as_deref())?;
+            dict.set_item("group", meta.group.as_deref())?;
+            dict.set_item("predicate_type", meta.predicate_type.as_deref())?;
+            Ok(dict)
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+
+    PyList::new(py, hits)
+}
+
+#[pyfunction]
+#[pyo3(signature = (year, variables, acs_type=None))]
+pub fn validate_acs_variables_python(
+    year: u64,
+    variables: Vec<String>,
+    acs_type: Option<&str>,
+) -> PyResult<()> {
+    let acs_type = parse_acs_type(acs_type)?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| {
+            PyRuntimeError::new_err(format!("failure creating async rust tokio runtime: {e}"))
+        })?;
+
+    let client = RetryClient::default();
+    let registry = runtime
+        .block_on(variables_api::load_or_fetch_variables(
+            &client, None, year, acs_type,
+        ))
+        .map_err(acs_err_to_py)?;
+
+    registry.validate(&variables).map_err(acs_err_to_py)
 }

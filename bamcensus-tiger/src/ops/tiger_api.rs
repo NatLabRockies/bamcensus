@@ -4,6 +4,7 @@ use crate::model::{
 };
 use bamcensus_core::model::identifier::Geoid;
 use bamcensus_core::model::identifier::GeoidType;
+use bamcensus_core::ops::cache::DiskCache;
 use bamcensus_core::ops::http::{RetryClient, TransientError};
 use futures::{stream, StreamExt};
 use geo_types::Geometry;
@@ -16,9 +17,9 @@ use kdam::BarExt;
 use log;
 use reqwest::StatusCode;
 use std::collections::HashSet;
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{Cursor, Read, Seek, SeekFrom};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tokio::io::AsyncWriteExt;
 use zip::ZipArchive;
@@ -202,9 +203,10 @@ async fn get_or_download_tiger_zip(client: &RetryClient, uri: &str) -> Result<Fi
 async fn get_or_download_cached(
     client: &RetryClient,
     uri: &str,
-    cache_path: &std::path::Path,
+    cache_path: &Path,
 ) -> Result<File, TigerError> {
-    if cache_path.exists() {
+    let cache = DiskCache::default();
+    if cache.is_fresh(cache_path) {
         log::debug!("using cached TIGER archive {}", cache_path.display());
         return File::open(cache_path).map_err(|source| TigerError::Io {
             context: format!(
@@ -214,24 +216,13 @@ async fn get_or_download_cached(
             source,
         });
     }
-    let parent = cache_path
-        .parent()
-        .ok_or_else(|| TigerError::InvalidCachePath {
-            path: cache_path.display().to_string(),
-        })?;
-    fs::create_dir_all(parent).map_err(|source| TigerError::Io {
-        context: format!(
-            "failure creating TIGER cache directory {}",
-            parent.display()
-        ),
-        source,
-    })?;
-    let temp = tempfile::Builder::new()
-        .prefix(".tiger-")
-        .suffix(".zip.part")
-        .tempfile_in(parent)
+    let temp = cache
+        .prepare_temp_file(cache_path, ".tiger-", ".zip.part")
         .map_err(|source| TigerError::Io {
-            context: "failure creating temporary TIGER archive".to_string(),
+            context: format!(
+                "failure preparing temporary TIGER archive for {}",
+                cache_path.display()
+            ),
             source,
         })?;
     let write_file = temp.reopen().map_err(|source| TigerError::Io {
@@ -249,19 +240,15 @@ async fn get_or_download_cached(
     })?;
     get_zip_filename(&archive, ".shp")?;
     get_zip_filename(&archive, ".dbf")?;
-    match temp.persist_noclobber(cache_path) {
-        Ok(_) => {}
-        Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists || cache_path.exists() => {}
-        Err(e) => {
-            return Err(TigerError::Io {
-                context: format!(
-                    "failure publishing cached TIGER archive {}",
-                    cache_path.display()
-                ),
-                source: e.error,
-            })
-        }
-    }
+    cache
+        .persist_temp_file(temp, cache_path)
+        .map_err(|source| TigerError::Io {
+            context: format!(
+                "failure publishing cached TIGER archive {}",
+                cache_path.display()
+            ),
+            source,
+        })?;
     File::open(cache_path).map_err(|source| TigerError::Io {
         context: format!(
             "failure opening cached TIGER archive {}",
@@ -272,18 +259,11 @@ async fn get_or_download_cached(
 }
 
 fn tiger_cache_path(uri: &str) -> Option<PathBuf> {
-    let base_dir = std::env::var_os("BAMCENSUS_CACHE_DIR")
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .or_else(|| std::env::var_os("USERPROFILE"))
-                .map(|home| PathBuf::from(home).join(".cache").join("bamcensus"))
-        })?;
     let relative = uri
         .strip_prefix(TigerResourceBuilder::TIGER_BASE_URL)
         .unwrap_or(uri)
         .trim_start_matches('/');
-    Some(base_dir.join("tiger").join(relative))
+    DiskCache::default().resolve_path("tiger", Path::new(relative))
 }
 
 const GEOID_COLUMN_NAMES: [&str; 3] = ["GEOID", "GEOID20", "GEOID10"];
@@ -590,6 +570,7 @@ fn zip_file_into_string(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use std::io::Write;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::net::TcpListener;

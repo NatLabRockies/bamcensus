@@ -74,15 +74,19 @@ pub fn classify_acs_err(err: &AcsError) -> PyErrorKind {
         AcsError::Core(_)
         | AcsError::Geoid(_)
         | AcsError::UnknownAcsType { .. }
+        | AcsError::DatasetUnavailable { .. }
+        | AcsError::InvalidVariables { .. }
         | AcsError::ValueNotString { .. }
         | AcsError::ValueNotF64 { .. }
         | AcsError::NonNumericAggregationValue { .. }
         | AcsError::InvalidQuery(_) => PyErrorKind::Value,
+        AcsError::Io { .. } => PyErrorKind::Io,
         AcsError::Http { .. } | AcsError::HttpMiddleware { .. } | AcsError::HttpStatus { .. } => {
             PyErrorKind::Connection
         }
         AcsError::NoContent { .. }
         | AcsError::JsonParse { .. }
+        | AcsError::MissingVariablesObject { .. }
         | AcsError::ResponseNotArray
         | AcsError::MalformedHeader
         | AcsError::HeaderValueNotString { .. }

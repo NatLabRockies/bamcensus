@@ -168,6 +168,29 @@ def run_acs_tiger(year: int, **kwds) -> gpd.GeoDataFrame:
     return df
 
 
+def search_acs_variables(
+    year: int,
+    query: str = "",
+    acs_type: str = "five_year",
+    limit: int = 25,
+) -> list[dict[str, Any]]:
+    """Search cached or live Census ACS variables by name, label, or concept."""
+    return list(_require_api().search_acs_variables_python(year, query, acs_type, limit))
+
+
+def validate_acs_variables(
+    year: int,
+    variables: Union[str, Iterable[str]],
+    acs_type: str = "five_year",
+) -> None:
+    """Validate ACS variable names against cached or live Census ``variables.json``."""
+    if isinstance(variables, str):
+        var_list = [v.strip() for v in variables.split(",") if v.strip()]
+    else:
+        var_list = [str(v).strip() for v in variables if v is not None and str(v).strip()]
+    _require_api().validate_acs_variables_python(year, var_list, acs_type)
+
+
 def resolve_geoids(
     year: int,
     polygon: Any,
