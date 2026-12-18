@@ -113,6 +113,8 @@ pub fn classify_lehd_err(err: &LehdError) -> PyErrorKind {
         LehdError::Csv { .. }
         | LehdError::ChecksumMissing { .. }
         | LehdError::InvalidChecksum { .. }
+        | LehdError::ChecksumMismatch { .. }
+        | LehdError::Io { .. }
         | LehdError::AggregationErrors { .. }
         | LehdError::ProgressBar(_) => PyErrorKind::Runtime,
     }

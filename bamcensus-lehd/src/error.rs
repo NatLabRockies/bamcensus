@@ -32,6 +32,20 @@ pub enum LehdError {
     #[error("invalid LODES checksum file at {url}: {reason}")]
     InvalidChecksum { url: String, reason: String },
 
+    #[error("LODES checksum mismatch for {url}: expected {expected}, got {actual}")]
+    ChecksumMismatch {
+        url: String,
+        expected: String,
+        actual: String,
+    },
+
+    #[error("failure reading LODES stream from {url}: {source}")]
+    Io {
+        url: String,
+        #[source]
+        source: std::io::Error,
+    },
+
     #[error("{0}")]
     InvalidFallbackPolicy(String),
 
