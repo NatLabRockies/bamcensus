@@ -1,0 +1,12 @@
+[book]
+title = "BAMCensus User Guide"
+authors = ["National Laboratory of the Rockies (NLR) Behavior and Advanced Mobility Group"]
+description = "User guide for downloading, aggregating, and spatially joining US Census data (ACS, LEHD/LODES, and TIGER/Line) using the bamcensus CLI, Python bindings, and Rust crates."
+language = "en"
+src = "src"
+
+[output.html]
+default-theme = "light"
+preferred-dark-theme = "navy"
+git-repository-url = "https://github.com/NatLabRockies/bamcensus"
+edit-url-template = "https://github.com/NatLabRockies/bamcensus/edit/main/docs/{path}"
