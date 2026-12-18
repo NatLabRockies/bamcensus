@@ -11,6 +11,7 @@ pub struct HashingReader<R: Read> {
 }
 
 impl<R: Read> HashingReader<R> {
+    /// Creates a new [`HashingReader`] wrapping `inner`.
     pub fn new(inner: R) -> Self {
         Self {
             inner,
@@ -41,6 +42,7 @@ impl<R: Read> Read for HashingReader<R> {
     }
 }
 
+/// Formats a 32-byte SHA-256 digest as a 64-character lowercase hexadecimal string.
 pub fn format_sha256_hex(digest: &[u8; 32]) -> String {
     let mut out = String::with_capacity(64);
     for byte in digest {
@@ -50,12 +52,17 @@ pub fn format_sha256_hex(digest: &[u8; 32]) -> String {
     out
 }
 
+/// Derives the `.csv.sha256sum` URL corresponding to a LODES `.csv.gz` download URL.
+///
+/// Returns `None` if `data_url` does not end with `.csv.gz`.
 pub fn checksum_url(data_url: &str) -> Option<String> {
     data_url
         .strip_suffix(".csv.gz")
         .map(|stem| format!("{stem}.csv.sha256sum"))
 }
 
+/// Parses the 64-character SHA-256 hex digest from the first whitespace-delimited token
+/// of a `.sha256sum` file body.
 pub fn parse_sha256sum(url: &str, body: &str) -> Result<[u8; 32], LehdError> {
     let hex_str = body
         .split_whitespace()
@@ -87,6 +94,10 @@ pub fn parse_sha256sum(url: &str, body: &str) -> Result<[u8; 32], LehdError> {
     Ok(digest)
 }
 
+/// Validates before issuing any network requests that all queries support checksum
+/// verification when [`ChecksumPolicy::Strict`] is enabled.
+///
+/// Returns [`LehdError::UnsupportedChecksums`] for LODES7 or earlier editions.
 pub fn validate_checksum_support(
     queries: &[LodesQuery],
     checksum_policy: ChecksumPolicy,

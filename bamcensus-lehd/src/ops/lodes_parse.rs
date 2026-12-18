@@ -5,12 +5,16 @@ use bamcensus_core::model::identifier::Geoid;
 use csv::ReaderBuilder;
 use flate2::read::GzDecoder;
 
+/// Identifies which area-characteristics LODES table is being decoded.
 #[derive(Clone, Copy)]
 pub enum AreaKind {
+    /// Workplace Area Characteristics (`w_geocode`).
     Wac,
+    /// Residence Area Characteristics (`h_geocode`).
     Rac,
 }
 
+/// Verifies the computed SHA-256 digest against an expected `.csv.sha256sum` digest, if present.
 fn verify_digest(
     actual: [u8; 32],
     expected: Option<[u8; 32]>,
@@ -28,6 +32,11 @@ fn verify_digest(
     Ok(())
 }
 
+/// Decompresses and parses a LODES WAC or RAC `.csv.gz` payload while streaming its
+/// decompressed CSV bytes through SHA-256 verification.
+///
+/// If `expected_sha256` is `Some`, verifies the digest after draining the gzip stream to EOF
+/// and returns [`LehdError::ChecksumMismatch`] if it differs.
 pub fn decode_area_csv(
     gzip_bytes: &[u8],
     expected_sha256: Option<[u8; 32]>,
@@ -74,6 +83,11 @@ pub fn decode_area_csv(
     Ok(result)
 }
 
+/// Decompresses and parses a LODES Origin-Destination (OD) `.csv.gz` payload while
+/// streaming its decompressed CSV bytes through SHA-256 verification.
+///
+/// If `expected_sha256` is `Some`, verifies the digest after draining the gzip stream to EOF
+/// and returns [`LehdError::ChecksumMismatch`] if it differs.
 pub fn decode_od_csv(
     gzip_bytes: &[u8],
     expected_sha256: Option<[u8; 32]>,
