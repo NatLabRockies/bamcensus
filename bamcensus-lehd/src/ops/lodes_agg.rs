@@ -1,5 +1,5 @@
 use crate::error::LehdError;
-use crate::model::{WacSegment, WacValue};
+use crate::model::{OdJobSegment, OdRecord, OdValue, WacSegment, WacValue};
 use bamcensus_core::{
     model::identifier::{Geoid, GeoidType},
     ops::agg::NumericAggregation,
@@ -130,6 +130,75 @@ pub fn aggregate_lodes_wac(
         })
         .collect::<Result<Vec<_>, _>>();
     eprintln!(); // end progress bar
+
+    output
+}
+
+/// Groups OD records by truncated `(origin, destination)` GEOIDs at `target` resolution
+/// and applies `agg` to each [`OdJobSegment`].
+pub fn aggregate_lodes_od(
+    rows: &[OdRecord],
+    target: GeoidType,
+    agg: NumericAggregation,
+) -> Result<Vec<OdRecord>, LehdError> {
+    if target == GeoidType::Block {
+        return Ok(rows.to_vec());
+    }
+
+    type OdPairValues<'a> = ((Geoid, Geoid), &'a Vec<OdValue>);
+    let (pair_oks, geoid_errs): (Vec<OdPairValues<'_>>, Vec<String>) = rows
+        .iter()
+        .map(|row| {
+            let origin = row
+                .origin
+                .truncate_geoid_to_type(&target)
+                .map_err(|e| e.to_string())?;
+            let destination = row
+                .destination
+                .truncate_geoid_to_type(&target)
+                .map_err(|e| e.to_string())?;
+            Ok(((origin, destination), &row.values))
+        })
+        .partition_result();
+
+    if !geoid_errs.is_empty() {
+        let summary = geoid_errs.into_iter().unique().take(5).join("\n");
+        return Err(LehdError::AggregationErrors { summary });
+    }
+
+    let mut grouped: HashMap<(Geoid, Geoid), HashMap<OdJobSegment, Vec<f64>>> = HashMap::new();
+    let pb1_builder = kdam::BarBuilder::default()
+        .total(pair_oks.len())
+        .desc(format!("LODES OD - geoids to {target}"));
+    let mut pb1 = pb1_builder.build().map_err(LehdError::ProgressBar)?;
+
+    for (pair, values) in pair_oks.into_iter() {
+        let inner = grouped.entry(pair).or_default();
+        for od_val in values.iter() {
+            inner.entry(od_val.segment).or_default().push(od_val.value);
+        }
+        pb1.update(1)
+            .map_err(|e| LehdError::ProgressBar(format!("error updating progress bar: {e}")))?;
+    }
+    eprintln!();
+
+    let pb2_builder = kdam::BarBuilder::default()
+        .total(grouped.len())
+        .desc(format!("LODES OD - aggregate by {agg}"));
+    let mut pb2 = pb2_builder.build().map_err(LehdError::ProgressBar)?;
+    let output = grouped
+        .into_iter()
+        .map(|((origin, destination), map)| {
+            let values = map
+                .into_iter()
+                .map(|(seg, values)| OdValue::new(seg, agg.aggregate(&mut values.into_iter())))
+                .collect_vec();
+            pb2.update(1)
+                .map_err(|e| LehdError::ProgressBar(format!("error updating progress bar: {e}")))?;
+            Ok(OdRecord::new(origin, destination, values))
+        })
+        .collect::<Result<Vec<_>, LehdError>>();
+    eprintln!();
 
     output
 }

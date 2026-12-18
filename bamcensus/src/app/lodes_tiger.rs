@@ -1,11 +1,16 @@
 use crate::error::{BamcensusError, JoinError};
+use crate::model::lodes_od_tiger_row::LodesOdTigerRow;
 use crate::model::lodes_wac_tiger_row::LodesWacTigerRow;
+use crate::model::od_join::OdJoin;
 use bamcensus_core::model::identifier::Geoid;
 use bamcensus_core::model::identifier::GeoidType;
 use bamcensus_core::model::spatial::RegionFilter;
 use bamcensus_core::ops::http::RetryClient;
 use bamcensus_lehd::api::lodes_api;
-use bamcensus_lehd::model::{FallbackPolicy, LodesDataset, LodesQuery, WacSegment, WacValue};
+use bamcensus_lehd::model::{
+    FallbackPolicy, LodesDataset, LodesEdition, LodesQuery, OdJobSegment, OdRecord, WacSegment,
+    WacValue,
+};
 use bamcensus_lehd::LehdError;
 use bamcensus_tiger::model::{TigerFeature, TigerResourceBuilder};
 use bamcensus_tiger::ops::{spatial_resolver, tiger_api};
@@ -13,7 +18,7 @@ use bamcensus_tiger::TigerError;
 use geo::Geometry;
 use itertools::Itertools;
 use serde::{Serialize, Serializer};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 fn serialize_display_vec<T: std::fmt::Display, S: Serializer>(
     values: &[T],
@@ -29,6 +34,17 @@ pub struct LodesTigerResponse {
     pub tiger_errors: Vec<TigerError>,
     pub join_errors: Vec<JoinError>,
     /// Successful LODES source years keyed by two-digit state FIPS; skipped states are omitted.
+    #[serde(default)]
+    pub selected_years: BTreeMap<String, u64>,
+}
+
+#[derive(Serialize)]
+pub struct LodesOdTigerResponse {
+    pub join_dataset: Vec<LodesOdTigerRow>,
+    #[serde(serialize_with = "serialize_display_vec")]
+    pub tiger_errors: Vec<TigerError>,
+    pub join_errors: Vec<JoinError>,
+    /// Successful LODES source years keyed by two-digit workplace state FIPS; skipped states are omitted.
     #[serde(default)]
     pub selected_years: BTreeMap<String, u64>,
 }
@@ -139,6 +155,19 @@ pub async fn run_with_options(
     fallback_policy: FallbackPolicy,
     keep_tiger_fields: bool,
 ) -> Result<LodesTigerResponse, BamcensusError> {
+    if matches!(dataset, LodesDataset::OD { .. }) {
+        return Err(BamcensusError::UnsupportedQuery(
+            "use run_od_with_options for LODES OD datasets".to_string(),
+        ));
+    }
+    if let LodesDataset::RAC { edition, .. } = dataset {
+        if *edition != LodesEdition::Lodes8 {
+            return Err(BamcensusError::UnsupportedQuery(format!(
+                "LODES RAC currently supports LODES8 only, got {edition}"
+            )));
+        }
+    }
+
     // input: i have a set of geoids that describe a region. i want to download
     // lodes data and aggregate it to some GeoidType.
     // use the LODES dataset argument to build URIs for all LODES downloads
@@ -161,15 +190,29 @@ pub async fn run_with_options(
     let agg = agg_geoid_type.map(|g| (g, agg_fn));
 
     // execute LODES downloads with fallback policy
-
-    let lodes_response = lodes_api::run_wac_with_fallback_and_metadata(
-        client,
-        &lodes_queries,
-        wac_segments,
-        agg,
-        fallback_policy,
-    )
-    .await?;
+    let lodes_response = match dataset {
+        LodesDataset::WAC { .. } => {
+            lodes_api::run_wac_with_fallback_and_metadata(
+                client,
+                &lodes_queries,
+                wac_segments,
+                agg,
+                fallback_policy,
+            )
+            .await?
+        }
+        LodesDataset::RAC { .. } => {
+            lodes_api::run_rac_with_fallback_and_metadata(
+                client,
+                &lodes_queries,
+                wac_segments,
+                agg,
+                fallback_policy,
+            )
+            .await?
+        }
+        LodesDataset::OD { .. } => unreachable!(),
+    };
 
     // filter result. LODES collects by State. here we only accept rows that match
     // the input geoids or where the input geoids are the (FIPS hierarchical) parent.
@@ -273,10 +316,20 @@ pub async fn run_region_with_options(
         )
         .await;
     };
-    if !matches!(dataset, LodesDataset::WAC { .. }) {
-        return Err(BamcensusError::UnsupportedQuery(
-            "polygon LODES queries support WAC datasets only".to_string(),
-        ));
+    match dataset {
+        LodesDataset::WAC { .. } => {}
+        LodesDataset::RAC { edition, .. } => {
+            if *edition != LodesEdition::Lodes8 {
+                return Err(BamcensusError::UnsupportedQuery(format!(
+                    "LODES RAC currently supports LODES8 only, got {edition}"
+                )));
+            }
+        }
+        LodesDataset::OD { .. } => {
+            return Err(BamcensusError::UnsupportedQuery(
+                "polygon LODES queries here support WAC and RAC datasets; use run_od_region_with_options for OD".to_string(),
+            ));
+        }
     }
     let target = agg_geoid_type.unwrap_or(GeoidType::Block);
     if matches!(target, GeoidType::Place | GeoidType::CountySubdivision) {
@@ -300,14 +353,29 @@ pub async fn run_region_with_options(
         return finish_feature_response(Vec::new(), Vec::new(), tiger_errors, BTreeMap::new());
     }
     let agg = agg_geoid_type.map(|g| (g, bamcensus_core::ops::agg::NumericAggregation::Sum));
-    let response = lodes_api::run_wac_with_fallback_and_metadata(
-        client,
-        &queries,
-        wac_segments,
-        agg,
-        fallback_policy,
-    )
-    .await?;
+    let response = match dataset {
+        LodesDataset::WAC { .. } => {
+            lodes_api::run_wac_with_fallback_and_metadata(
+                client,
+                &queries,
+                wac_segments,
+                agg,
+                fallback_policy,
+            )
+            .await?
+        }
+        LodesDataset::RAC { .. } => {
+            lodes_api::run_rac_with_fallback_and_metadata(
+                client,
+                &queries,
+                wac_segments,
+                agg,
+                fallback_policy,
+            )
+            .await?
+        }
+        LodesDataset::OD { .. } => unreachable!(),
+    };
     let rows = crate::ops::join::filter_to_geometries(response.rows, &resolved.matched_geometries);
     let features = resolved
         .matched_geometries
@@ -322,6 +390,365 @@ pub async fn run_region_with_options(
         })
         .collect();
     finish_feature_response(rows, vec![features], tiger_errors, response.selected_years)
+}
+
+/// Run a LODES OD query combined with TIGER geography data for explicit GEOIDs.
+pub async fn run_od(
+    geoids: &[Geoid],
+    agg_geoid_type: &Option<GeoidType>,
+    od_segments: &[OdJobSegment],
+    dataset: &LodesDataset,
+    od_join: OdJoin,
+    fallback_policy: FallbackPolicy,
+) -> Result<LodesOdTigerResponse, BamcensusError> {
+    let client = RetryClient::default();
+    run_od_with_client(
+        &client,
+        geoids,
+        agg_geoid_type,
+        od_segments,
+        dataset,
+        od_join,
+        fallback_policy,
+    )
+    .await
+}
+
+/// Run an OD GEOID query using the supplied client for all LODES and TIGER requests.
+pub async fn run_od_with_client(
+    client: &RetryClient,
+    geoids: &[Geoid],
+    agg_geoid_type: &Option<GeoidType>,
+    od_segments: &[OdJobSegment],
+    dataset: &LodesDataset,
+    od_join: OdJoin,
+    fallback_policy: FallbackPolicy,
+) -> Result<LodesOdTigerResponse, BamcensusError> {
+    run_od_with_options(
+        client,
+        geoids,
+        agg_geoid_type,
+        od_segments,
+        dataset,
+        od_join,
+        fallback_policy,
+        false,
+    )
+    .await
+}
+
+/// Run an OD GEOID query using the supplied client, optionally retaining TIGER/Line DBF attributes.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_od_with_options(
+    client: &RetryClient,
+    geoids: &[Geoid],
+    agg_geoid_type: &Option<GeoidType>,
+    od_segments: &[OdJobSegment],
+    dataset: &LodesDataset,
+    od_join: OdJoin,
+    fallback_policy: FallbackPolicy,
+    keep_tiger_fields: bool,
+) -> Result<LodesOdTigerResponse, BamcensusError> {
+    validate_od_dataset(dataset)?;
+
+    let filter_geoids = match geoids.len() {
+        0 => Geoid::all_states(),
+        _ => geoids.to_vec(),
+    };
+    let state_geoids = filter_geoids
+        .iter()
+        .map(|g| g.to_state())
+        .unique()
+        .collect_vec();
+    let lodes_queries = state_geoids
+        .iter()
+        .map(|geoid| dataset.create_query(geoid))
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let agg_fn = bamcensus_core::ops::agg::NumericAggregation::Sum;
+    let agg = agg_geoid_type.map(|g| (g, agg_fn));
+    let lodes_response = lodes_api::run_od_with_fallback_and_metadata(
+        client,
+        &lodes_queries,
+        od_segments,
+        agg,
+        fallback_policy,
+    )
+    .await?;
+
+    let od_filtered = filter_od_rows_by_geoids(lodes_response.rows, &filter_geoids, od_join);
+    let join_geoids = collect_od_join_geoids(&od_filtered, od_join);
+    let join_geoid_refs = join_geoids.iter().collect_vec();
+
+    let tiger_uri_builder = TigerResourceBuilder::new(dataset.tiger_year())?;
+    let tiger_response = tiger_api::run_with_options(
+        client,
+        &tiger_uri_builder,
+        &join_geoid_refs,
+        keep_tiger_fields,
+    )
+    .await?;
+
+    type NestedResult = (Vec<Vec<TigerFeature>>, Vec<TigerError>);
+    let (tiger_features_nested, tiger_errors): NestedResult =
+        tiger_response.into_iter().partition_result();
+
+    let (join_dataset, join_errors) =
+        crate::ops::join::od_dataset_with_features(od_filtered, tiger_features_nested, od_join)?;
+
+    Ok(LodesOdTigerResponse {
+        join_dataset,
+        tiger_errors,
+        join_errors,
+        selected_years: lodes_response.selected_years,
+    })
+}
+
+/// Run a LODES OD query for explicit GEOIDs or a polygonal region.
+pub async fn run_od_region(
+    region: &RegionFilter,
+    agg_geoid_type: &Option<GeoidType>,
+    od_segments: &[OdJobSegment],
+    dataset: &LodesDataset,
+    od_join: OdJoin,
+    fallback_policy: FallbackPolicy,
+) -> Result<LodesOdTigerResponse, BamcensusError> {
+    let client = RetryClient::default();
+    run_od_region_with_client(
+        &client,
+        region,
+        agg_geoid_type,
+        od_segments,
+        dataset,
+        od_join,
+        fallback_policy,
+    )
+    .await
+}
+
+/// Query an OD region using the supplied client for LODES and TIGER, including polygon resolution.
+pub async fn run_od_region_with_client(
+    client: &RetryClient,
+    region: &RegionFilter,
+    agg_geoid_type: &Option<GeoidType>,
+    od_segments: &[OdJobSegment],
+    dataset: &LodesDataset,
+    od_join: OdJoin,
+    fallback_policy: FallbackPolicy,
+) -> Result<LodesOdTigerResponse, BamcensusError> {
+    run_od_region_with_options(
+        client,
+        region,
+        agg_geoid_type,
+        od_segments,
+        dataset,
+        od_join,
+        fallback_policy,
+        false,
+    )
+    .await
+}
+
+/// Query an OD region using the supplied client, with optional TIGER DBF attribute retention.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_od_region_with_options(
+    client: &RetryClient,
+    region: &RegionFilter,
+    agg_geoid_type: &Option<GeoidType>,
+    od_segments: &[OdJobSegment],
+    dataset: &LodesDataset,
+    od_join: OdJoin,
+    fallback_policy: FallbackPolicy,
+    keep_tiger_fields: bool,
+) -> Result<LodesOdTigerResponse, BamcensusError> {
+    let RegionFilter::Geometry {
+        geometry,
+        predicate,
+    } = region
+    else {
+        let RegionFilter::Geoids(geoids) = region else {
+            unreachable!()
+        };
+        return run_od_with_options(
+            client,
+            geoids,
+            agg_geoid_type,
+            od_segments,
+            dataset,
+            od_join,
+            fallback_policy,
+            keep_tiger_fields,
+        )
+        .await;
+    };
+
+    validate_od_dataset(dataset)?;
+    let target = agg_geoid_type.unwrap_or(GeoidType::Block);
+    if matches!(target, GeoidType::Place | GeoidType::CountySubdivision) {
+        return Err(BamcensusError::UnsupportedQuery(format!(
+            "LODES cannot aggregate blocks to {target}"
+        )));
+    }
+    let builder = TigerResourceBuilder::new(dataset.tiger_year())?;
+    let mut resolved = spatial_resolver::resolve_polygon_with_options(
+        client,
+        &builder,
+        geometry,
+        target,
+        *predicate,
+        None,
+        keep_tiger_fields,
+    )
+    .await?;
+    let (queries, mut tiger_errors) = spatial_lodes_queries(dataset, &resolved.matched_geometries);
+    if queries.is_empty() {
+        return Ok(LodesOdTigerResponse {
+            join_dataset: Vec::new(),
+            tiger_errors,
+            join_errors: Vec::new(),
+            selected_years: BTreeMap::new(),
+        });
+    }
+    let agg = agg_geoid_type.map(|g| (g, bamcensus_core::ops::agg::NumericAggregation::Sum));
+    let response = lodes_api::run_od_with_fallback_and_metadata(
+        client,
+        &queries,
+        od_segments,
+        agg,
+        fallback_policy,
+    )
+    .await?;
+
+    let matched_set: HashSet<Geoid> = resolved
+        .matched_geometries
+        .iter()
+        .map(|(geoid, _)| geoid.clone())
+        .collect();
+    let od_filtered = filter_od_rows_by_geoid_set(response.rows, &matched_set, od_join);
+
+    let mut features: Vec<TigerFeature> = resolved
+        .matched_geometries
+        .into_iter()
+        .map(|(geoid, geometry)| {
+            let attributes = resolved.matched_attributes.remove(&geoid);
+            TigerFeature {
+                geoid,
+                geometry,
+                attributes,
+            }
+        })
+        .collect();
+
+    // For `OdJoin::Both`, an endpoint outside the polygon may still be needed.
+    if od_join == OdJoin::Both {
+        let missing_geoids: Vec<Geoid> = collect_od_join_geoids(&od_filtered, od_join)
+            .into_iter()
+            .filter(|g| !matched_set.contains(g))
+            .collect();
+        if !missing_geoids.is_empty() {
+            let missing_refs = missing_geoids.iter().collect_vec();
+            let extra_response =
+                tiger_api::run_with_options(client, &builder, &missing_refs, keep_tiger_fields)
+                    .await?;
+            let (extra_nested, extra_errors): (Vec<Vec<TigerFeature>>, Vec<TigerError>) =
+                extra_response.into_iter().partition_result();
+            features.extend(extra_nested.into_iter().flatten());
+            tiger_errors.extend(extra_errors);
+        }
+    }
+
+    let (join_dataset, join_errors) =
+        crate::ops::join::od_dataset_with_features(od_filtered, vec![features], od_join)?;
+
+    Ok(LodesOdTigerResponse {
+        join_dataset,
+        tiger_errors,
+        join_errors,
+        selected_years: response.selected_years,
+    })
+}
+
+fn validate_od_dataset(dataset: &LodesDataset) -> Result<(), BamcensusError> {
+    match dataset {
+        LodesDataset::OD { edition, .. } => {
+            if *edition != LodesEdition::Lodes8 {
+                return Err(BamcensusError::UnsupportedQuery(format!(
+                    "LODES OD currently supports LODES8 only, got {edition}"
+                )));
+            }
+            Ok(())
+        }
+        _ => Err(BamcensusError::UnsupportedQuery(
+            "expected a LODES OD dataset".to_string(),
+        )),
+    }
+}
+
+fn geoid_matches_filter(geoid: &Geoid, filter_geoids: &[Geoid]) -> bool {
+    filter_geoids
+        .iter()
+        .any(|p| p == geoid || p.is_parent_of(geoid) || geoid.is_parent_of(p))
+}
+
+fn filter_od_rows_by_geoids(
+    rows: Vec<OdRecord>,
+    filter_geoids: &[Geoid],
+    od_join: OdJoin,
+) -> Vec<OdRecord> {
+    rows.into_iter()
+        .filter(|row| match od_join {
+            OdJoin::Origin => geoid_matches_filter(&row.origin, filter_geoids),
+            OdJoin::Destination => geoid_matches_filter(&row.destination, filter_geoids),
+            OdJoin::Both => {
+                geoid_matches_filter(&row.origin, filter_geoids)
+                    || geoid_matches_filter(&row.destination, filter_geoids)
+            }
+        })
+        .collect()
+}
+
+fn filter_od_rows_by_geoid_set(
+    rows: Vec<OdRecord>,
+    matched_set: &HashSet<Geoid>,
+    od_join: OdJoin,
+) -> Vec<OdRecord> {
+    rows.into_iter()
+        .filter(|row| match od_join {
+            OdJoin::Origin => matched_set.contains(&row.origin),
+            OdJoin::Destination => matched_set.contains(&row.destination),
+            OdJoin::Both => {
+                matched_set.contains(&row.origin) || matched_set.contains(&row.destination)
+            }
+        })
+        .collect()
+}
+
+fn collect_od_join_geoids(rows: &[OdRecord], od_join: OdJoin) -> Vec<Geoid> {
+    let mut unique = HashSet::new();
+    let mut out = Vec::new();
+    for row in rows {
+        match od_join {
+            OdJoin::Origin => {
+                if unique.insert(row.origin.clone()) {
+                    out.push(row.origin.clone());
+                }
+            }
+            OdJoin::Destination => {
+                if unique.insert(row.destination.clone()) {
+                    out.push(row.destination.clone());
+                }
+            }
+            OdJoin::Both => {
+                if unique.insert(row.origin.clone()) {
+                    out.push(row.origin.clone());
+                }
+                if unique.insert(row.destination.clone()) {
+                    out.push(row.destination.clone());
+                }
+            }
+        }
+    }
+    out
 }
 
 fn spatial_lodes_queries(
@@ -521,5 +948,85 @@ mod tests {
         let filtered = filter_rows_by_geoids(rows, &filter_geoids);
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].0, Geoid::State(fips::State(8)));
+    }
+
+    #[test]
+    fn od_join_modes_filter_collect_and_join_origin_destination_and_both() {
+        use bamcensus_lehd::model::OdValue;
+        use bamcensus_tiger::model::{TigerAttributes, TigerFieldValue};
+
+        let denver = Geoid::try_from("08031").unwrap();
+        let jeffco = Geoid::try_from("08059").unwrap();
+        let adams = Geoid::try_from("08001").unwrap();
+        let records = vec![
+            OdRecord::new(
+                jeffco.clone(),
+                denver.clone(),
+                vec![OdValue::new(OdJobSegment::S000, 15.0)],
+            ),
+            OdRecord::new(
+                denver.clone(),
+                adams.clone(),
+                vec![OdValue::new(OdJobSegment::S000, 8.0)],
+            ),
+        ];
+        let filter = vec![denver.clone()];
+
+        let orig_filtered = filter_od_rows_by_geoids(records.clone(), &filter, OdJoin::Origin);
+        assert_eq!(orig_filtered.len(), 1);
+        assert_eq!(orig_filtered[0].origin, denver);
+        assert_eq!(
+            collect_od_join_geoids(&orig_filtered, OdJoin::Origin),
+            vec![denver.clone()]
+        );
+
+        let dest_filtered = filter_od_rows_by_geoids(records.clone(), &filter, OdJoin::Destination);
+        assert_eq!(dest_filtered.len(), 1);
+        assert_eq!(dest_filtered[0].destination, denver);
+        assert_eq!(
+            collect_od_join_geoids(&dest_filtered, OdJoin::Destination),
+            vec![denver.clone()]
+        );
+
+        let both_filtered = filter_od_rows_by_geoids(records, &filter, OdJoin::Both);
+        assert_eq!(both_filtered.len(), 2);
+        let both_geoids: HashSet<Geoid> = collect_od_join_geoids(&both_filtered, OdJoin::Both)
+            .into_iter()
+            .collect();
+        assert_eq!(
+            both_geoids,
+            HashSet::from([jeffco.clone(), denver.clone(), adams.clone()])
+        );
+
+        let mut attrs = TigerAttributes::new();
+        attrs.insert(
+            "NAME".to_string(),
+            TigerFieldValue::String("County".to_string()),
+        );
+        let features = vec![
+            TigerFeature {
+                geoid: denver.clone(),
+                geometry: geometry(),
+                attributes: Some(attrs.clone()),
+            },
+            TigerFeature {
+                geoid: jeffco.clone(),
+                geometry: geometry(),
+                attributes: Some(attrs),
+            },
+        ];
+        let (joined, join_errors) =
+            crate::ops::join::od_dataset_with_features(both_filtered, vec![features], OdJoin::Both)
+                .unwrap();
+        assert_eq!(joined.len(), 1);
+        assert!(joined[0].origin_geometry.is_some());
+        assert!(joined[0].destination_geometry.is_some());
+        assert!(joined[0].origin_tiger_attributes.is_some());
+        assert!(joined[0].destination_tiger_attributes.is_some());
+        assert_eq!(join_errors.len(), 1);
+        assert!(matches!(
+            &join_errors[0],
+            JoinError::MissingGeometry { geoid, .. } if *geoid == adams
+        ));
     }
 }

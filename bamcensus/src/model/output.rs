@@ -1,9 +1,11 @@
 use crate::model::acs_tiger_row::AcsTigerRow;
+use crate::model::lodes_od_tiger_row::LodesOdTigerRow;
 use crate::model::lodes_wac_tiger_row::LodesWacTigerRow;
+use crate::model::od_join::OdJoin;
 use bamcensus_core::model::identifier::{Geoid, HasGeoidString};
 use bamcensus_tiger::model::{TigerAttributes, TigerFieldValue};
 use clap::ValueEnum;
-use geo::Geometry;
+use geo::{Geometry, GeometryCollection};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -257,6 +259,121 @@ pub fn pivot_lodes_rows(rows: Vec<LodesWacTigerRow>) -> Vec<OutputFeature> {
     for (feature, attrs) in features.iter_mut().zip(tiger_by_idx) {
         if let Some(attrs) = attrs {
             merge_tiger_attributes(&mut feature.properties, &attrs, &["geoid"]);
+        }
+    }
+
+    features
+}
+
+/// Pivot long-format [`LodesOdTigerRow`]s into wide-format [`OutputFeature`]s (one feature per `(origin, destination)` pair).
+pub fn pivot_lodes_od_rows(rows: Vec<LodesOdTigerRow>, od_join: OdJoin) -> Vec<OutputFeature> {
+    let mut features: Vec<OutputFeature> = Vec::new();
+    let mut index_by_pair: HashMap<(String, String), usize> = HashMap::new();
+    let mut attrs_by_idx: Vec<(Option<TigerAttributes>, Option<TigerAttributes>)> = Vec::new();
+
+    for row in rows {
+        let orig = row.origin.geoid_string();
+        let dest = row.destination.geoid_string();
+        let key = (orig.clone(), dest.clone());
+        let orig_attrs = row.origin_tiger_attributes;
+        let dest_attrs = row.destination_tiger_attributes;
+
+        let idx = if let Some(&idx) = index_by_pair.get(&key) {
+            if attrs_by_idx[idx].0.is_none() {
+                attrs_by_idx[idx].0 = orig_attrs;
+            }
+            if attrs_by_idx[idx].1.is_none() {
+                attrs_by_idx[idx].1 = dest_attrs;
+            }
+            idx
+        } else {
+            let idx = features.len();
+            let mut properties = BTreeMap::new();
+            properties.insert(
+                "origin_geoid".to_string(),
+                OutputValue::String(orig.clone()),
+            );
+            properties.insert(
+                "destination_geoid".to_string(),
+                OutputValue::String(dest.clone()),
+            );
+            let geometry = match od_join {
+                OdJoin::Origin => row
+                    .origin_geometry
+                    .unwrap_or_else(|| Geometry::GeometryCollection(GeometryCollection::empty())),
+                OdJoin::Destination => row
+                    .destination_geometry
+                    .unwrap_or_else(|| Geometry::GeometryCollection(GeometryCollection::empty())),
+                OdJoin::Both => {
+                    let mut geoms = Vec::new();
+                    if let Some(g) = row.origin_geometry {
+                        geoms.push(g);
+                    }
+                    if let Some(g) = row.destination_geometry {
+                        geoms.push(g);
+                    }
+                    Geometry::GeometryCollection(GeometryCollection::new_from(geoms))
+                }
+            };
+            let feature_geoid = match od_join {
+                OdJoin::Origin => orig,
+                OdJoin::Destination => dest,
+                OdJoin::Both => format!("{orig}_{dest}"),
+            };
+            features.push(OutputFeature {
+                geoid: feature_geoid,
+                geometry,
+                properties,
+            });
+            attrs_by_idx.push((orig_attrs, dest_attrs));
+            index_by_pair.insert(key, idx);
+            idx
+        };
+
+        let raw = row.value.value;
+        let val = if raw.is_finite()
+            && raw.fract() == 0.0
+            && raw >= i64::MIN as f64
+            && raw <= i64::MAX as f64
+        {
+            OutputValue::Integer(raw as i64)
+        } else {
+            OutputValue::Float(raw)
+        };
+        features[idx]
+            .properties
+            .insert(row.value.segment.to_string(), val);
+    }
+
+    let reserved = ["origin_geoid", "destination_geoid"];
+    for (feature, (orig_attrs, dest_attrs)) in features.iter_mut().zip(attrs_by_idx) {
+        match od_join {
+            OdJoin::Origin => {
+                if let Some(attrs) = orig_attrs {
+                    merge_tiger_attributes(&mut feature.properties, &attrs, &reserved);
+                }
+            }
+            OdJoin::Destination => {
+                if let Some(attrs) = dest_attrs {
+                    merge_tiger_attributes(&mut feature.properties, &attrs, &reserved);
+                }
+            }
+            OdJoin::Both => {
+                if let Some(attrs) = orig_attrs {
+                    let prefixed: TigerAttributes = attrs
+                        .into_iter()
+                        .map(|(k, v)| (format!("origin_{k}"), v))
+                        .collect();
+                    merge_tiger_attributes(&mut feature.properties, &prefixed, &reserved);
+                }
+                if let Some(attrs) = dest_attrs {
+                    let prefixed: TigerAttributes = attrs
+                        .into_iter()
+                        .map(|(k, v)| (format!("destination_{k}"), v))
+                        .collect();
+                    merge_tiger_attributes(&mut feature.properties, &prefixed, &reserved);
+                }
+            }
         }
     }
 

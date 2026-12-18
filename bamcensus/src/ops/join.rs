@@ -1,5 +1,8 @@
 use crate::error::{BamcensusError, JoinError};
+use crate::model::lodes_od_tiger_row::LodesOdTigerRow;
+use crate::model::od_join::OdJoin;
 use bamcensus_core::model::identifier::Geoid;
+use bamcensus_lehd::model::OdRecord;
 use bamcensus_tiger::model::{TigerAttributes, TigerFeature};
 use geo::Geometry;
 use itertools::Itertools;
@@ -92,4 +95,79 @@ pub fn dataset_with_features<T>(
 
     eprintln!(); // finish progress bar
     Ok((join_dataset, join_errors))
+}
+
+/// Joins OD records with TIGER features according to [`OdJoin`] (`origin`, `destination`, or `both`).
+pub fn od_dataset_with_features(
+    od_rows: Vec<OdRecord>,
+    tiger_features: Vec<Vec<TigerFeature>>,
+    od_join: OdJoin,
+) -> Result<(Vec<LodesOdTigerRow>, Vec<JoinError>), BamcensusError> {
+    let mut pb = kdam::Bar::builder()
+        .total(od_rows.len())
+        .desc("OD dataset join")
+        .build()
+        .map_err(BamcensusError::ProgressBar)?;
+
+    let tiger_lookup = tiger_features
+        .into_iter()
+        .flatten()
+        .map(|feature| {
+            (
+                feature.geoid.clone(),
+                (feature.geometry, feature.attributes),
+            )
+        })
+        .collect::<HashMap<Geoid, (Geometry, Option<TigerAttributes>)>>();
+
+    let mut joined = Vec::new();
+    let mut join_errors = Vec::new();
+
+    for record in od_rows {
+        let origin_feat = if matches!(od_join, OdJoin::Origin | OdJoin::Both) {
+            match tiger_lookup.get(&record.origin) {
+                Some(found) => Some(found),
+                None => {
+                    join_errors.push(JoinError::MissingGeometry {
+                        geoid: record.origin.clone(),
+                        value_count: record.values.len(),
+                    });
+                    let _ = pb.update(1);
+                    continue;
+                }
+            }
+        } else {
+            None
+        };
+
+        let dest_feat = if matches!(od_join, OdJoin::Destination | OdJoin::Both) {
+            match tiger_lookup.get(&record.destination) {
+                Some(found) => Some(found),
+                None => {
+                    join_errors.push(JoinError::MissingGeometry {
+                        geoid: record.destination.clone(),
+                        value_count: record.values.len(),
+                    });
+                    let _ = pb.update(1);
+                    continue;
+                }
+            }
+        } else {
+            None
+        };
+
+        for value in record.values {
+            let row =
+                LodesOdTigerRow::new(record.origin.clone(), record.destination.clone(), value)
+                    .with_origin_geometry(origin_feat.map(|(g, _)| g.clone()))
+                    .with_destination_geometry(dest_feat.map(|(g, _)| g.clone()))
+                    .with_origin_tiger_attributes(origin_feat.and_then(|(_, a)| a.clone()))
+                    .with_destination_tiger_attributes(dest_feat.and_then(|(_, a)| a.clone()));
+            joined.push(row);
+        }
+        let _ = pb.update(1);
+    }
+
+    eprintln!();
+    Ok((joined, join_errors))
 }
