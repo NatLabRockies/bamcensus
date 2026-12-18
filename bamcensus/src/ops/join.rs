@@ -97,6 +97,26 @@ pub fn dataset_with_features<T>(
     Ok((join_dataset, join_errors))
 }
 
+type TigerLookupValue = (Geometry, Option<TigerAttributes>);
+
+fn lookup_od_endpoint<'a>(
+    tiger_lookup: &'a HashMap<Geoid, TigerLookupValue>,
+    geoid: &Geoid,
+    value_count: usize,
+    enabled: bool,
+) -> Result<Option<&'a TigerLookupValue>, JoinError> {
+    if !enabled {
+        return Ok(None);
+    }
+    match tiger_lookup.get(geoid) {
+        Some(found) => Ok(Some(found)),
+        None => Err(JoinError::MissingGeometry {
+            geoid: geoid.clone(),
+            value_count,
+        }),
+    }
+}
+
 /// Joins OD records with TIGER features according to [`OdJoin`] (`origin`, `destination`, or `both`).
 pub fn od_dataset_with_features(
     od_rows: Vec<OdRecord>,
@@ -124,36 +144,34 @@ pub fn od_dataset_with_features(
     let mut join_errors = Vec::new();
 
     for record in od_rows {
-        let origin_feat = if matches!(od_join, OdJoin::Origin | OdJoin::Both) {
-            match tiger_lookup.get(&record.origin) {
-                Some(found) => Some(found),
-                None => {
-                    join_errors.push(JoinError::MissingGeometry {
-                        geoid: record.origin.clone(),
-                        value_count: record.values.len(),
-                    });
-                    let _ = pb.update(1);
-                    continue;
-                }
+        let origin_lookup_result = lookup_od_endpoint(
+            &tiger_lookup,
+            &record.origin,
+            record.values.len(),
+            matches!(od_join, OdJoin::Origin | OdJoin::Both),
+        );
+        let origin_feat = match origin_lookup_result {
+            Ok(feat) => feat,
+            Err(err) => {
+                join_errors.push(err);
+                let _ = pb.update(1);
+                continue;
             }
-        } else {
-            None
         };
 
-        let dest_feat = if matches!(od_join, OdJoin::Destination | OdJoin::Both) {
-            match tiger_lookup.get(&record.destination) {
-                Some(found) => Some(found),
-                None => {
-                    join_errors.push(JoinError::MissingGeometry {
-                        geoid: record.destination.clone(),
-                        value_count: record.values.len(),
-                    });
-                    let _ = pb.update(1);
-                    continue;
-                }
+        let dest_lookup_result = lookup_od_endpoint(
+            &tiger_lookup,
+            &record.destination,
+            record.values.len(),
+            matches!(od_join, OdJoin::Destination | OdJoin::Both),
+        );
+        let dest_feat = match dest_lookup_result {
+            Ok(feat) => feat,
+            Err(err) => {
+                join_errors.push(err);
+                let _ = pb.update(1);
+                continue;
             }
-        } else {
-            None
         };
 
         for value in record.values {
