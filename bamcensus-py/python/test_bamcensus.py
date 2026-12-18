@@ -110,6 +110,40 @@ class TestBamcensusPythonAdapter(unittest.TestCase):
             self.assertEqual(result["source_year"].tolist(), [2016, 2020])
             self.assertEqual(result.crs.to_epsg(), 4326)
 
+    def test_rac_and_od_wrappers(self):
+        poly = box(-105.0, 39.7, -104.9, 39.8)
+        with patch.object(bamcensus, "_require_api") as mock_api:
+            mock_api.return_value.run_rac_tiger_python.return_value = [
+                {
+                    "geoid": "08031",
+                    "segment": "C000",
+                    "value": 30,
+                    "geometry": poly.wkt,
+                    "source_year": 2020,
+                }
+            ]
+            rac_df = bamcensus.run_rac_tiger(2020, geoids="08", rac_segments=["C000"])
+            self.assertIsInstance(rac_df, gpd.GeoDataFrame)
+            self.assertEqual(rac_df["value"].tolist(), [30])
+
+            mock_api.return_value.run_od_tiger_python.return_value = [
+                {
+                    "origin": "08059",
+                    "destination": "08031",
+                    "segment": "S000",
+                    "value": 12,
+                    "origin_geometry": poly.wkt,
+                    "destination_geometry": poly.wkt,
+                    "source_year": 2020,
+                }
+            ]
+            od_df = bamcensus.run_od_tiger(
+                2020, geoids="08", od_segments=["S000"], join="both"
+            )
+            self.assertIsInstance(od_df, gpd.GeoDataFrame)
+            self.assertEqual(od_df["origin"].tolist(), ["08059"])
+            self.assertEqual(od_df["destination"].tolist(), ["08031"])
+
 
 if __name__ == "__main__":
     unittest.main()

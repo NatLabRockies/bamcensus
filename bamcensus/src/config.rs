@@ -4,15 +4,16 @@
 //! application configurations (such as `bambam` and `bambam-congestion`).
 
 use crate::app::acs_tiger::{self, AcsRegionQueryParams, AcsTigerResponse};
-use crate::app::lodes_tiger::{self, LodesTigerResponse};
+use crate::app::lodes_tiger::{self, LodesOdTigerResponse, LodesTigerResponse};
+use crate::model::od_join::OdJoin;
 use bamcensus_acs::model::constants::{DEFAULT_ACS_POPULATION_VARIABLE, DEFAULT_ACS_YEAR};
 use bamcensus_acs::model::AcsType;
 use bamcensus_core::model::identifier::GeoidType;
 use bamcensus_core::model::spatial::RegionFilter;
 use bamcensus_core::ops::http::RetryClient;
 use bamcensus_lehd::model::{
-    FallbackPolicy, LodesDataset, LodesEdition, LodesJobType, WacSegment, WorkplaceSegment,
-    LATEST_YEAR,
+    FallbackPolicy, LodesDataset, LodesEdition, LodesJobType, OdJobSegment, OdPart, WacSegment,
+    WorkplaceSegment, LATEST_YEAR,
 };
 use serde::{Deserialize, Serialize};
 
@@ -44,6 +45,16 @@ pub fn default_lodes_year() -> u64 {
 /// Default LODES WAC segments (`[WacSegment::C000]` — total jobs).
 pub fn default_wac_segments() -> Vec<WacSegment> {
     vec![WacSegment::C000]
+}
+
+/// Default LODES OD segments (`[OdJobSegment::S000]` — total jobs).
+pub fn default_od_segments() -> Vec<OdJobSegment> {
+    vec![OdJobSegment::S000]
+}
+
+/// Default LODES OD part (`OdPart::Main`).
+pub fn default_od_part() -> OdPart {
+    OdPart::Main
 }
 
 /// Configuration for US Census ACS + TIGER/Line queries.
@@ -237,6 +248,186 @@ impl LodesWacTigerConfig {
             &self.data_granularity,
             &self.wac_segments,
             &dataset,
+            self.fallback,
+            self.keep_tiger_fields,
+        )
+        .await
+    }
+}
+
+/// Configuration for US Census LEHD LODES Residence Area Characteristics (RAC) + TIGER/Line queries (LODES 8 only).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct LodesRacTigerConfig {
+    #[serde(default)]
+    pub study_region: Option<RegionFilter>,
+    #[serde(default = "default_lodes_granularity")]
+    pub data_granularity: Option<GeoidType>,
+    #[serde(default)]
+    pub edition: LodesEdition,
+    #[serde(default)]
+    pub job_type: LodesJobType,
+    #[serde(default)]
+    pub segment: WorkplaceSegment,
+    #[serde(default = "default_lodes_year")]
+    pub year: u64,
+    #[serde(default)]
+    pub fallback: FallbackPolicy,
+    #[serde(default = "default_wac_segments")]
+    pub rac_segments: Vec<WacSegment>,
+    #[serde(default)]
+    pub keep_tiger_fields: bool,
+}
+
+impl Default for LodesRacTigerConfig {
+    fn default() -> Self {
+        Self {
+            study_region: None,
+            data_granularity: default_lodes_granularity(),
+            edition: LodesEdition::default(),
+            job_type: LodesJobType::default(),
+            segment: WorkplaceSegment::default(),
+            year: default_lodes_year(),
+            fallback: FallbackPolicy::default(),
+            rac_segments: default_wac_segments(),
+            keep_tiger_fields: false,
+        }
+    }
+}
+
+impl LodesRacTigerConfig {
+    pub fn to_dataset(&self) -> LodesDataset {
+        LodesDataset::RAC {
+            edition: self.edition,
+            job_type: self.job_type,
+            segment: self.segment,
+            year: self.year,
+        }
+    }
+
+    pub fn region_or_national(&self) -> RegionFilter {
+        self.study_region
+            .clone()
+            .unwrap_or_else(RegionFilter::national)
+    }
+
+    pub async fn run(&self) -> Result<LodesTigerResponse, crate::error::BamcensusError> {
+        let region = self.region_or_national();
+        self.run_region(&region).await
+    }
+
+    pub async fn run_region(
+        &self,
+        region: &RegionFilter,
+    ) -> Result<LodesTigerResponse, crate::error::BamcensusError> {
+        let client = RetryClient::default();
+        self.run_region_with_client(&client, region).await
+    }
+
+    pub async fn run_region_with_client(
+        &self,
+        client: &RetryClient,
+        region: &RegionFilter,
+    ) -> Result<LodesTigerResponse, crate::error::BamcensusError> {
+        let dataset = self.to_dataset();
+        lodes_tiger::run_region_with_options(
+            client,
+            region,
+            &self.data_granularity,
+            &self.rac_segments,
+            &dataset,
+            self.fallback,
+            self.keep_tiger_fields,
+        )
+        .await
+    }
+}
+
+/// Configuration for US Census LEHD LODES Origin-Destination (OD) + TIGER/Line queries (LODES 8 only).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct LodesOdTigerConfig {
+    #[serde(default)]
+    pub study_region: Option<RegionFilter>,
+    #[serde(default = "default_lodes_granularity")]
+    pub data_granularity: Option<GeoidType>,
+    #[serde(default)]
+    pub edition: LodesEdition,
+    #[serde(default)]
+    pub job_type: LodesJobType,
+    #[serde(default = "default_od_part")]
+    pub od_part: OdPart,
+    #[serde(default = "default_lodes_year")]
+    pub year: u64,
+    #[serde(default)]
+    pub join: OdJoin,
+    #[serde(default)]
+    pub fallback: FallbackPolicy,
+    #[serde(default = "default_od_segments")]
+    pub od_segments: Vec<OdJobSegment>,
+    #[serde(default)]
+    pub keep_tiger_fields: bool,
+}
+
+impl Default for LodesOdTigerConfig {
+    fn default() -> Self {
+        Self {
+            study_region: None,
+            data_granularity: default_lodes_granularity(),
+            edition: LodesEdition::default(),
+            job_type: LodesJobType::default(),
+            od_part: default_od_part(),
+            year: default_lodes_year(),
+            join: OdJoin::default(),
+            fallback: FallbackPolicy::default(),
+            od_segments: default_od_segments(),
+            keep_tiger_fields: false,
+        }
+    }
+}
+
+impl LodesOdTigerConfig {
+    pub fn to_dataset(&self) -> LodesDataset {
+        LodesDataset::OD {
+            edition: self.edition,
+            job_type: self.job_type,
+            od_part: self.od_part,
+            year: self.year,
+        }
+    }
+
+    pub fn region_or_national(&self) -> RegionFilter {
+        self.study_region
+            .clone()
+            .unwrap_or_else(RegionFilter::national)
+    }
+
+    pub async fn run(&self) -> Result<LodesOdTigerResponse, crate::error::BamcensusError> {
+        let region = self.region_or_national();
+        self.run_region(&region).await
+    }
+
+    pub async fn run_region(
+        &self,
+        region: &RegionFilter,
+    ) -> Result<LodesOdTigerResponse, crate::error::BamcensusError> {
+        let client = RetryClient::default();
+        self.run_region_with_client(&client, region).await
+    }
+
+    pub async fn run_region_with_client(
+        &self,
+        client: &RetryClient,
+        region: &RegionFilter,
+    ) -> Result<LodesOdTigerResponse, crate::error::BamcensusError> {
+        let dataset = self.to_dataset();
+        lodes_tiger::run_od_region_with_options(
+            client,
+            region,
+            &self.data_granularity,
+            &self.od_segments,
+            &dataset,
+            self.join,
             self.fallback,
             self.keep_tiger_fields,
         )

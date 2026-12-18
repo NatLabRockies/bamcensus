@@ -91,7 +91,7 @@ def _normalize_kwargs(kwds: dict[str, Any]) -> dict[str, Any]:
     if "geoids" in out and "polygon" in out:
         raise ValueError("Cannot specify both 'geoids' and 'polygon'")
 
-    for list_key in ("acs_query", "variables", "wac_segments"):
+    for list_key in ("acs_query", "variables", "wac_segments", "rac_segments", "od_segments"):
         if list_key in out and not isinstance(out[list_key], str):
             if isinstance(out[list_key], Iterable):
                 normalized_list = ",".join(
@@ -121,6 +121,39 @@ def run_wac_tiger(year: int, **kwds) -> gpd.GeoDataFrame:
     if not df.empty:
         df["geometry"] = df.geometry.apply(wkt.loads)
     df = gpd.GeoDataFrame(df, crs="EPSG:4326")
+    return df
+
+
+def run_rac_tiger(year: int, **kwds) -> gpd.GeoDataFrame:
+    """Query LODES 8 RAC + TIGER data, with the actual LODES vintage in ``source_year``."""
+    normalized = _normalize_kwargs(kwds)
+    data = _require_api().run_rac_tiger_python(year, **normalized)
+    df = pd.DataFrame.from_records(data)
+    if not df.empty:
+        df["geometry"] = df.geometry.apply(wkt.loads)
+    df = gpd.GeoDataFrame(df, crs="EPSG:4326")
+    return df
+
+
+def run_od_tiger(year: int, **kwds) -> Union[gpd.GeoDataFrame, pd.DataFrame]:
+    """Query LODES 8 OD + TIGER data with ``join`` in ``{'origin', 'destination', 'both'}``."""
+    normalized = _normalize_kwargs(kwds)
+    data = _require_api().run_od_tiger_python(year, **normalized)
+    df = pd.DataFrame.from_records(data)
+    if df.empty:
+        return df
+    has_origin = "origin_geometry" in df.columns
+    has_dest = "destination_geometry" in df.columns
+    if has_origin:
+        df["origin_geometry"] = df["origin_geometry"].apply(wkt.loads)
+    if has_dest:
+        df["destination_geometry"] = df["destination_geometry"].apply(wkt.loads)
+    if has_origin and not has_dest:
+        return gpd.GeoDataFrame(df, geometry="origin_geometry", crs="EPSG:4326")
+    if has_dest and not has_origin:
+        return gpd.GeoDataFrame(df, geometry="destination_geometry", crs="EPSG:4326")
+    if has_dest and has_origin:
+        return gpd.GeoDataFrame(df, geometry="destination_geometry", crs="EPSG:4326")
     return df
 
 
@@ -169,4 +202,10 @@ def resolve_geoids(
     return gpd.GeoDataFrame(df, geometry="geometry", crs="EPSG:4326")
 
 
-__all__ = ("run_wac_tiger", "run_acs_tiger", "resolve_geoids")
+__all__ = (
+    "run_wac_tiger",
+    "run_rac_tiger",
+    "run_od_tiger",
+    "run_acs_tiger",
+    "resolve_geoids",
+)

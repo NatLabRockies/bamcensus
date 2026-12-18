@@ -1,11 +1,13 @@
 use crate::error::BamcensusError;
 use crate::model::acs_tiger_output_row::AcsTigerOutputRow;
 use crate::model::acs_tiger_row::AcsTigerRow;
+use crate::model::lodes_od_tiger_row::LodesOdTigerRow;
 use crate::model::lodes_tiger_output_row::LodesTigerOutputRow;
 use crate::model::lodes_wac_tiger_row::LodesWacTigerRow;
+use crate::model::od_join::OdJoin;
 use crate::model::output::{
-    features_from_tiger, pivot_acs_rows, pivot_lodes_rows, resolve_tiger_column_name,
-    OutputFeature, OutputFormat, OutputValue,
+    features_from_tiger, pivot_acs_rows, pivot_lodes_od_rows, pivot_lodes_rows,
+    resolve_tiger_column_name, OutputFeature, OutputFormat, OutputValue,
 };
 use bamcensus_core::model::identifier::{Geoid, HasGeoidString};
 use bamcensus_tiger::model::TigerAttributes;
@@ -43,7 +45,7 @@ pub fn write_acs_output(
     }
 }
 
-/// Write joined LODES WAC + TIGER rows in the requested [`OutputFormat`].
+/// Write joined LODES WAC or RAC + TIGER rows in the requested [`OutputFormat`].
 ///
 /// CSV preserves long format (one row per GEOID + LODES segment) and appends any
 /// retained TIGER fields. GeoJSON and Shapefile pivot into wide format (one
@@ -61,6 +63,31 @@ pub fn write_lodes_output(
         }
         OutputFormat::Shapefile => {
             let features = pivot_lodes_rows(rows);
+            write_shapefile(&features, path)
+        }
+    }
+}
+
+/// Write joined LODES OD + TIGER rows in the requested [`OutputFormat`].
+pub fn write_lodes_od_output(
+    rows: Vec<LodesOdTigerRow>,
+    od_join: OdJoin,
+    path: &Path,
+    format: OutputFormat,
+) -> Result<(), BamcensusError> {
+    match format {
+        OutputFormat::Csv => write_lodes_od_csv(rows, od_join, path),
+        OutputFormat::GeoJson => {
+            let features = pivot_lodes_od_rows(rows, od_join);
+            write_geojson(&features, path)
+        }
+        OutputFormat::Shapefile => {
+            if od_join == OdJoin::Both {
+                return Err(BamcensusError::UnsupportedQuery(
+                    "Shapefile output supports single-geometry OD joins (origin or destination), not both; use CSV or GeoJSON".to_string(),
+                ));
+            }
+            let features = pivot_lodes_od_rows(rows, od_join);
             write_shapefile(&features, path)
         }
     }
@@ -212,6 +239,163 @@ fn write_lodes_csv(rows: Vec<LodesWacTigerRow>, path: &Path) -> Result<(), Bamce
                     source,
                 })?;
         }
+    }
+
+    writer.flush().map_err(|source| BamcensusError::Io {
+        context: format!("cannot flush output CSV {path_str}"),
+        source,
+    })?;
+    Ok(())
+}
+
+fn write_lodes_od_csv(
+    rows: Vec<LodesOdTigerRow>,
+    od_join: OdJoin,
+    path: &Path,
+) -> Result<(), BamcensusError> {
+    let has_origin_attrs = rows.iter().any(|r| r.origin_tiger_attributes.is_some());
+    let has_dest_attrs = rows
+        .iter()
+        .any(|r| r.destination_tiger_attributes.is_some());
+    let path_str = path.display().to_string();
+    let mut writer = csv::WriterBuilder::new()
+        .from_path(path)
+        .map_err(|source| BamcensusError::Csv {
+            context: format!("cannot open output CSV {path_str}"),
+            source,
+        })?;
+
+    let mut reserved = vec![
+        "origin_geoid".to_string(),
+        "destination_geoid".to_string(),
+        "lodes_field".to_string(),
+        "lodes_value".to_string(),
+    ];
+    if matches!(od_join, OdJoin::Origin | OdJoin::Both) {
+        reserved.push("origin_geometry".to_string());
+    }
+    if matches!(od_join, OdJoin::Destination | OdJoin::Both) {
+        reserved.push("destination_geometry".to_string());
+    }
+    let reserved_refs: Vec<&str> = reserved.iter().map(String::as_str).collect();
+
+    let (orig_cols, dest_cols) = match od_join {
+        OdJoin::Origin if has_origin_attrs => (
+            collect_tiger_columns(
+                rows.iter()
+                    .filter_map(|r| r.origin_tiger_attributes.as_ref()),
+                &reserved_refs,
+            ),
+            Vec::new(),
+        ),
+        OdJoin::Destination if has_dest_attrs => (
+            Vec::new(),
+            collect_tiger_columns(
+                rows.iter()
+                    .filter_map(|r| r.destination_tiger_attributes.as_ref()),
+                &reserved_refs,
+            ),
+        ),
+        OdJoin::Both => {
+            let orig_prefixed: Vec<TigerAttributes> = rows
+                .iter()
+                .filter_map(|r| r.origin_tiger_attributes.as_ref())
+                .map(|attrs| {
+                    attrs
+                        .iter()
+                        .map(|(k, v)| (format!("origin_{k}"), v.clone()))
+                        .collect()
+                })
+                .collect();
+            let dest_prefixed: Vec<TigerAttributes> = rows
+                .iter()
+                .filter_map(|r| r.destination_tiger_attributes.as_ref())
+                .map(|attrs| {
+                    attrs
+                        .iter()
+                        .map(|(k, v)| (format!("destination_{k}"), v.clone()))
+                        .collect()
+                })
+                .collect();
+            (
+                if has_origin_attrs {
+                    collect_tiger_columns(orig_prefixed.iter(), &reserved_refs)
+                } else {
+                    Vec::new()
+                },
+                if has_dest_attrs {
+                    collect_tiger_columns(dest_prefixed.iter(), &reserved_refs)
+                } else {
+                    Vec::new()
+                },
+            )
+        }
+        _ => (Vec::new(), Vec::new()),
+    };
+
+    let mut header = reserved.clone();
+    header.extend(orig_cols.iter().cloned());
+    header.extend(dest_cols.iter().cloned());
+    writer
+        .write_record(&header)
+        .map_err(|source| BamcensusError::Csv {
+            context: format!("cannot write CSV header to {path_str}"),
+            source,
+        })?;
+
+    for row in rows {
+        let mut record = vec![
+            row.origin.geoid_string(),
+            row.destination.geoid_string(),
+            row.value.segment.to_string(),
+            row.value.value.to_string(),
+        ];
+        if matches!(od_join, OdJoin::Origin | OdJoin::Both) {
+            let wkt = match row.origin_geometry {
+                Some(g) => g.to_wkt()?,
+                None => String::new(),
+            };
+            record.push(wkt);
+        }
+        if matches!(od_join, OdJoin::Destination | OdJoin::Both) {
+            let wkt = match row.destination_geometry {
+                Some(g) => g.to_wkt()?,
+                None => String::new(),
+            };
+            record.push(wkt);
+        }
+        if !orig_cols.is_empty() {
+            let prefixed: Option<TigerAttributes> = if od_join == OdJoin::Both {
+                row.origin_tiger_attributes.as_ref().map(|attrs| {
+                    attrs
+                        .iter()
+                        .map(|(k, v)| (format!("origin_{k}"), v.clone()))
+                        .collect()
+                })
+            } else {
+                row.origin_tiger_attributes.clone()
+            };
+            append_tiger_record_cells(&mut record, prefixed.as_ref(), &orig_cols, &reserved_refs);
+        }
+        if !dest_cols.is_empty() {
+            let prefixed: Option<TigerAttributes> = if od_join == OdJoin::Both {
+                row.destination_tiger_attributes.as_ref().map(|attrs| {
+                    attrs
+                        .iter()
+                        .map(|(k, v)| (format!("destination_{k}"), v.clone()))
+                        .collect()
+                })
+            } else {
+                row.destination_tiger_attributes.clone()
+            };
+            append_tiger_record_cells(&mut record, prefixed.as_ref(), &dest_cols, &reserved_refs);
+        }
+        writer
+            .write_record(&record)
+            .map_err(|source| BamcensusError::Csv {
+                context: format!("cannot write row to {path_str}"),
+                source,
+            })?;
     }
 
     writer.flush().map_err(|source| BamcensusError::Io {
@@ -719,5 +903,70 @@ mod tests {
             .read_as::<shapefile::Polygon, shapefile::dbase::Record>()
             .unwrap();
         assert_eq!(records.len(), 2);
+    }
+
+    #[test]
+    fn writes_od_csv_geojson_and_rejects_both_for_shapefile() {
+        use bamcensus_lehd::model::{OdJobSegment, OdValue};
+
+        let dir = tempfile::tempdir().unwrap();
+        let orig = Geoid::try_from("08059").unwrap();
+        let dest = Geoid::try_from("08031").unwrap();
+        let poly = Geometry::Polygon(polygon![
+            (x: -105.0, y: 39.0),
+            (x: -104.0, y: 39.0),
+            (x: -104.0, y: 40.0),
+            (x: -105.0, y: 39.0),
+        ]);
+        let mut attrs = TigerAttributes::new();
+        attrs.insert(
+            "NAME".to_string(),
+            TigerFieldValue::String("Test".to_string()),
+        );
+        let rows = vec![
+            LodesOdTigerRow::new(orig, dest, OdValue::new(OdJobSegment::S000, 42.0))
+                .with_origin_geometry(Some(poly.clone()))
+                .with_destination_geometry(Some(poly))
+                .with_origin_tiger_attributes(Some(attrs.clone()))
+                .with_destination_tiger_attributes(Some(attrs)),
+        ];
+
+        let csv_path = dir.path().join("od_both.csv");
+        write_lodes_od_output(rows.clone(), OdJoin::Both, &csv_path, OutputFormat::Csv).unwrap();
+        let csv_text = std::fs::read_to_string(&csv_path).unwrap();
+        assert!(csv_text.contains("origin_geoid,destination_geoid,lodes_field,lodes_value,origin_geometry,destination_geometry,origin_NAME,destination_NAME"));
+
+        let geojson_path = dir.path().join("od_both.geojson");
+        write_lodes_od_output(
+            rows.clone(),
+            OdJoin::Both,
+            &geojson_path,
+            OutputFormat::GeoJson,
+        )
+        .unwrap();
+        let gj: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&geojson_path).unwrap()).unwrap();
+        assert_eq!(gj["features"][0]["geometry"]["type"], "GeometryCollection");
+        assert_eq!(gj["features"][0]["properties"]["S000"], 42);
+
+        let shp_both_path = dir.path().join("od_both.shp");
+        let err = write_lodes_od_output(
+            rows.clone(),
+            OdJoin::Both,
+            &shp_both_path,
+            OutputFormat::Shapefile,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("single-geometry"));
+
+        let shp_dest_path = dir.path().join("od_dest.shp");
+        write_lodes_od_output(
+            rows,
+            OdJoin::Destination,
+            &shp_dest_path,
+            OutputFormat::Shapefile,
+        )
+        .unwrap();
+        assert!(shp_dest_path.exists());
     }
 }

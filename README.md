@@ -59,6 +59,7 @@ Across the CLI, Rust API, and Python API, you specify:
   - [ ] macro-driven compilation of annual data schemas
   - [ ] support for OD + RAC LEHD datasets
   - [x] polygon-to-GEOID spatial query filtering
+  - [ ] LODES OD full-network outbound aux retrieval to a separate opt-in API/flag
 
 ## License
 

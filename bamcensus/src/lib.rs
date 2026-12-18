@@ -13,12 +13,16 @@ pub use error::{BamcensusError, JoinError};
 #[cfg(all(test, feature = "schemars"))]
 mod schemars_tests {
     use crate::app::acs_tiger::AcsRegionQueryParams;
-    use crate::config::{AcsTigerConfig, LodesWacTigerConfig};
+    use crate::config::{
+        AcsTigerConfig, LodesOdTigerConfig, LodesRacTigerConfig, LodesWacTigerConfig,
+    };
+    use crate::model::od_join::OdJoin;
     use bamcensus_acs::model::{AcsApiQueryParams, AcsGeoidQuery, AcsType};
     use bamcensus_core::model::identifier::{Geoid, GeoidType, StateCode};
     use bamcensus_core::model::spatial::{RegionFilter, SpatialPredicate};
     use bamcensus_lehd::model::{
-        FallbackPolicy, LodesDataset, LodesEdition, LodesJobType, WacSegment, WorkplaceSegment,
+        FallbackPolicy, LodesDataset, LodesEdition, LodesJobType, OdJobSegment, WacSegment,
+        WorkplaceSegment,
     };
     use schemars::schema_for;
 
@@ -67,9 +71,13 @@ mod schemars_tests {
             serde_json::to_value(schema_for!(LodesEdition)).unwrap(),
             serde_json::to_value(schema_for!(LodesJobType)).unwrap(),
             serde_json::to_value(schema_for!(WacSegment)).unwrap(),
+            serde_json::to_value(schema_for!(OdJobSegment)).unwrap(),
+            serde_json::to_value(schema_for!(OdJoin)).unwrap(),
             serde_json::to_value(schema_for!(WorkplaceSegment)).unwrap(),
             serde_json::to_value(schema_for!(AcsTigerConfig)).unwrap(),
             serde_json::to_value(schema_for!(LodesWacTigerConfig)).unwrap(),
+            serde_json::to_value(schema_for!(LodesRacTigerConfig)).unwrap(),
+            serde_json::to_value(schema_for!(LodesOdTigerConfig)).unwrap(),
         ] {
             assert!(schema.is_object());
         }

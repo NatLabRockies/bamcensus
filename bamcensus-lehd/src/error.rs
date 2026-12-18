@@ -1,3 +1,4 @@
+use super::model::LodesEdition;
 use bamcensus_core::{CoreError, GeoidError};
 use thiserror::Error;
 
@@ -13,10 +14,19 @@ pub enum LehdError {
     #[error("unknown WAC Segment {value}")]
     UnknownWacSegment { value: String },
 
+    #[error("unknown OD Segment {value}")]
+    UnknownOdSegment { value: String },
+
+    #[error("{dataset} currently supports LODES8 only, got {edition}")]
+    UnsupportedEdition {
+        dataset: String,
+        edition: LodesEdition,
+    },
+
     #[error("{0}")]
     InvalidFallbackPolicy(String),
 
-    #[error("WAC is not available in {year} for {state_name} (code {state_fips})")]
+    #[error("LODES data is not available in {year} for {state_name} (code {state_fips})")]
     UnavailableStateYear {
         year: u64,
         state_name: String,

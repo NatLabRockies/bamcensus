@@ -167,6 +167,12 @@ impl LodesDataset {
                 od_part,
                 year,
             } => {
+                if *edition != LodesEdition::Lodes8 {
+                    return Err(crate::error::LehdError::UnsupportedEdition {
+                        dataset: String::from("OD"),
+                        edition: *edition,
+                    });
+                }
                 validate_availability(*year, sc)?;
                 let filename = format!(
                     "{}_od_{}_{}_{}.csv.gz",
@@ -191,6 +197,13 @@ impl LodesDataset {
                 segment,
                 year,
             } => {
+                if *edition != LodesEdition::Lodes8 {
+                    return Err(crate::error::LehdError::UnsupportedEdition {
+                        dataset: String::from("RAC"),
+                        edition: *edition,
+                    });
+                }
+                validate_availability(*year, sc)?;
                 let filename = format!(
                     "{}_rac_{}_{}_{}.csv.gz",
                     state_code.to_lowercase(),

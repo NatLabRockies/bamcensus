@@ -100,6 +100,8 @@ pub fn classify_lehd_err(err: &LehdError) -> PyErrorKind {
         LehdError::Core(_)
         | LehdError::Geoid(_)
         | LehdError::UnknownWacSegment { .. }
+        | LehdError::UnknownOdSegment { .. }
+        | LehdError::UnsupportedEdition { .. }
         | LehdError::InvalidFallbackPolicy(_)
         | LehdError::UnavailableStateYear { .. }
         | LehdError::DataUnavailable { .. }

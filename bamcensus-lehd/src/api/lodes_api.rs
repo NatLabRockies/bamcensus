@@ -1,5 +1,8 @@
 use crate::error::LehdError;
-use crate::model::{FallbackPolicy, LodesQuery, WacRow, WacSegment, WacValue};
+use crate::model::{
+    FallbackPolicy, LodesQuery, OdJobSegment, OdRecord, OdRow, OdValue, RacRow, WacRow, WacSegment,
+    WacValue,
+};
 use crate::ops::lodes_agg;
 use bamcensus_core::{
     model::identifier::{Geoid, GeoidType},
@@ -16,7 +19,7 @@ use std::sync::{Arc, Mutex};
 
 const MAX_CONCURRENT_DOWNLOADS: usize = 8;
 
-/// Downloaded WAC rows and the successful source year keyed by two-digit state FIPS.
+/// Downloaded WAC or RAC rows and the successful source year keyed by two-digit state FIPS.
 /// States skipped after exhausting fallback candidates are omitted.
 #[derive(Serialize, Deserialize)]
 pub struct LodesWacResponse {
@@ -24,19 +27,22 @@ pub struct LodesWacResponse {
     pub selected_years: BTreeMap<String, u64>,
 }
 
-/// Attempts to fetch and parse a single LODES dataset from a URL.
-///
-/// # Returns
-///
-/// - `Ok(Some(Vec<(Geoid, Vec<WacValue>)>))` if the URL returns data
-/// - `Ok(None)` if the URL returns a 404 (not found, will trigger fallback)
-/// - `Err(String)` for other errors that should not trigger fallback
-async fn try_fetch_lodes_data(
-    client: &RetryClient,
-    url: &str,
-    wac_segments: &[WacSegment],
-) -> Result<Option<Vec<(Geoid, Vec<WacValue>)>>, LehdError> {
-    let Some(gzip_bytes) = client
+/// Downloaded OD records and the successful source year keyed by two-digit workplace state FIPS.
+/// States skipped after exhausting fallback candidates are omitted.
+#[derive(Serialize, Deserialize)]
+pub struct LodesOdResponse {
+    pub rows: Vec<OdRecord>,
+    pub selected_years: BTreeMap<String, u64>,
+}
+
+#[derive(Clone, Copy)]
+enum AreaKind {
+    Wac,
+    Rac,
+}
+
+async fn fetch_gzip_bytes(client: &RetryClient, url: &str) -> Result<Option<Vec<u8>>, LehdError> {
+    client
         .retry_transient(|| async move {
             let res = client.inner().get(url).send().await.map_err(|source| {
                 TransientError::Transient(LehdError::HttpMiddleware {
@@ -69,51 +75,96 @@ async fn try_fetch_lodes_data(
                     source,
                 })
             })?;
-            Ok(Some(bytes))
+            Ok(Some(bytes.to_vec()))
         })
-        .await?
-    else {
+        .await
+}
+
+/// Attempts to fetch and parse a single LODES WAC or RAC dataset from a URL.
+async fn try_fetch_area_data(
+    client: &RetryClient,
+    url: &str,
+    wac_segments: &[WacSegment],
+    kind: AreaKind,
+) -> Result<Option<Vec<(Geoid, Vec<WacValue>)>>, LehdError> {
+    let Some(gzip_bytes) = fetch_gzip_bytes(client, url).await? else {
+        return Ok(None);
+    };
+
+    let mut reader = ReaderBuilder::new().from_reader(GzDecoder::new(&gzip_bytes[..]));
+    let mut result = vec![];
+    match kind {
+        AreaKind::Wac => {
+            for r in reader.deserialize() {
+                let row: WacRow = r?;
+                let geoid = row.geoid()?;
+                let row_result = wac_segments
+                    .iter()
+                    .map(|segment| WacValue::new(*segment, row.get(segment)))
+                    .collect();
+                result.push((geoid, row_result));
+            }
+        }
+        AreaKind::Rac => {
+            for r in reader.deserialize() {
+                let row: RacRow = r?;
+                let geoid = row.geoid()?;
+                let row_result = wac_segments
+                    .iter()
+                    .map(|segment| WacValue::new(*segment, row.get(segment)))
+                    .collect();
+                result.push((geoid, row_result));
+            }
+        }
+    }
+
+    Ok(Some(result))
+}
+
+async fn try_fetch_od_data(
+    client: &RetryClient,
+    url: &str,
+    od_segments: &[OdJobSegment],
+) -> Result<Option<Vec<OdRecord>>, LehdError> {
+    let Some(gzip_bytes) = fetch_gzip_bytes(client, url).await? else {
         return Ok(None);
     };
 
     let mut reader = ReaderBuilder::new().from_reader(GzDecoder::new(&gzip_bytes[..]));
     let mut result = vec![];
     for r in reader.deserialize() {
-        let row: WacRow = r?;
-        let geoid = row.geoid()?;
-        let mut row_result = vec![];
-        for segment in wac_segments.iter() {
-            row_result.push(WacValue::new(*segment, row.get(segment)));
-        }
-        result.push((geoid, row_result));
+        let row: OdRow = r?;
+        let origin = row.origin_geoid()?;
+        let destination = row.destination_geoid()?;
+        let values = od_segments
+            .iter()
+            .map(|segment| OdValue::new(*segment, row.get(segment)))
+            .collect();
+        result.push(OdRecord::new(origin, destination, values));
     }
 
     Ok(Some(result))
 }
 
-/// Applies the fallback policy to a structured LODES query.
-///
-/// Generates candidate years based on the fallback policy, materializes each candidate query
-/// into a URL, and attempts each in sequence until one succeeds.
-///
-/// # Arguments
-///
-/// * `client` - HTTP client for making requests
-/// * `query` - Structured LODES query with dataset parameters and state
-/// * `fallback_policy` - Policy for retry attempts
-/// * `wac_segments` - WAC segments to extract from the response
-///
-/// # Returns
-///
-/// - `Ok(Some((year, rows)))` if any candidate query succeeds
-/// - `Ok(None)` if all candidate queries are unavailable or return 404
-/// - `Err(LehdError)` if a fatal error occurs
-async fn run_with_fallback(
+#[cfg(test)]
+async fn try_fetch_lodes_data(
     client: &RetryClient,
+    url: &str,
+    wac_segments: &[WacSegment],
+) -> Result<Option<Vec<(Geoid, Vec<WacValue>)>>, LehdError> {
+    try_fetch_area_data(client, url, wac_segments, AreaKind::Wac).await
+}
+
+/// Applies the fallback policy to a structured LODES query.
+async fn run_with_fallback<T, F, Fut>(
     query: &LodesQuery,
     fallback_policy: FallbackPolicy,
-    wac_segments: &[WacSegment],
-) -> Result<Option<(u64, Vec<(Geoid, Vec<WacValue>)>)>, LehdError> {
+    fetch_fn: F,
+) -> Result<Option<(u64, T)>, LehdError>
+where
+    F: Fn(String) -> Fut,
+    Fut: std::future::Future<Output = Result<Option<T>, LehdError>>,
+{
     let base_year = query.year();
     let candidate_years = fallback_policy.candidate_years(base_year);
 
@@ -121,12 +172,13 @@ async fn run_with_fallback(
         let candidate_query = query.with_year(year);
         let url = match candidate_query.to_uri() {
             Ok(url) => url,
-            Err(_) => {
+            Err(LehdError::UnavailableStateYear { .. }) => {
                 // Statically known unavailable state/year combination, continue to next fallback candidate
                 continue;
             }
+            Err(e) => return Err(e),
         };
-        match try_fetch_lodes_data(client, &url, wac_segments).await {
+        match fetch_fn(url).await {
             Ok(Some(data)) => {
                 if year != base_year {
                     eprintln!(
@@ -204,7 +256,117 @@ pub async fn run_wac_with_fallback_and_metadata(
     agg: Option<(GeoidType, NumericAggregation)>,
     fallback_policy: FallbackPolicy,
 ) -> Result<LodesWacResponse, LehdError> {
-    run_wac_queries(client, queries, wac_segments, agg, fallback_policy, true).await
+    run_area_queries(
+        client,
+        queries,
+        wac_segments,
+        agg,
+        fallback_policy,
+        true,
+        AreaKind::Wac,
+    )
+    .await
+}
+
+/// Runs a set of LODES RAC queries with `FallbackPolicy::FailAlways`.
+pub async fn run_rac(
+    client: &RetryClient,
+    queries: &[LodesQuery],
+    rac_segments: &[WacSegment],
+    agg: Option<(GeoidType, NumericAggregation)>,
+) -> Result<Vec<(Geoid, Vec<WacValue>)>, LehdError> {
+    run_rac_with_fallback(
+        client,
+        queries,
+        rac_segments,
+        agg,
+        FallbackPolicy::FailAlways,
+    )
+    .await
+}
+
+/// Runs a set of LODES RAC queries with fallback policy support.
+pub async fn run_rac_with_fallback(
+    client: &RetryClient,
+    queries: &[LodesQuery],
+    rac_segments: &[WacSegment],
+    agg: Option<(GeoidType, NumericAggregation)>,
+    fallback_policy: FallbackPolicy,
+) -> Result<Vec<(Geoid, Vec<WacValue>)>, LehdError> {
+    Ok(run_area_queries(
+        client,
+        queries,
+        rac_segments,
+        agg,
+        fallback_policy,
+        false,
+        AreaKind::Rac,
+    )
+    .await?
+    .rows)
+}
+
+/// Runs RAC queries while preserving the successful source year for each state.
+pub async fn run_rac_with_fallback_and_metadata(
+    client: &RetryClient,
+    queries: &[LodesQuery],
+    rac_segments: &[WacSegment],
+    agg: Option<(GeoidType, NumericAggregation)>,
+    fallback_policy: FallbackPolicy,
+) -> Result<LodesWacResponse, LehdError> {
+    run_area_queries(
+        client,
+        queries,
+        rac_segments,
+        agg,
+        fallback_policy,
+        true,
+        AreaKind::Rac,
+    )
+    .await
+}
+
+/// Runs a set of LODES OD queries with `FallbackPolicy::FailAlways`.
+pub async fn run_od(
+    client: &RetryClient,
+    queries: &[LodesQuery],
+    od_segments: &[OdJobSegment],
+    agg: Option<(GeoidType, NumericAggregation)>,
+) -> Result<Vec<OdRecord>, LehdError> {
+    run_od_with_fallback(
+        client,
+        queries,
+        od_segments,
+        agg,
+        FallbackPolicy::FailAlways,
+    )
+    .await
+}
+
+/// Runs a set of LODES OD queries with fallback policy support.
+pub async fn run_od_with_fallback(
+    client: &RetryClient,
+    queries: &[LodesQuery],
+    od_segments: &[OdJobSegment],
+    agg: Option<(GeoidType, NumericAggregation)>,
+    fallback_policy: FallbackPolicy,
+) -> Result<Vec<OdRecord>, LehdError> {
+    Ok(
+        run_od_queries(client, queries, od_segments, agg, fallback_policy, false)
+            .await?
+            .rows,
+    )
+}
+
+/// Runs OD queries while preserving the successful source year for each workplace state.
+pub async fn run_od_with_fallback_and_metadata(
+    client: &RetryClient,
+    queries: &[LodesQuery],
+    od_segments: &[OdJobSegment],
+    agg: Option<(GeoidType, NumericAggregation)>,
+    fallback_policy: FallbackPolicy,
+) -> Result<LodesOdResponse, LehdError> {
+    run_od_queries(client, queries, od_segments, agg, fallback_policy, true).await
 }
 
 async fn run_wac_queries(
@@ -214,6 +376,27 @@ async fn run_wac_queries(
     agg: Option<(GeoidType, NumericAggregation)>,
     fallback_policy: FallbackPolicy,
     preserve_years: bool,
+) -> Result<LodesWacResponse, LehdError> {
+    run_area_queries(
+        client,
+        queries,
+        wac_segments,
+        agg,
+        fallback_policy,
+        preserve_years,
+        AreaKind::Wac,
+    )
+    .await
+}
+
+async fn run_area_queries(
+    client: &RetryClient,
+    queries: &[LodesQuery],
+    wac_segments: &[WacSegment],
+    agg: Option<(GeoidType, NumericAggregation)>,
+    fallback_policy: FallbackPolicy,
+    preserve_years: bool,
+    kind: AreaKind,
 ) -> Result<LodesWacResponse, LehdError> {
     // setup progress bar
     let pb_builder = kdam::BarBuilder::default()
@@ -229,7 +412,10 @@ async fn run_wac_queries(
         let wac_segments = &wac_segments;
         let pb = pb.clone();
         async move {
-            let result = run_with_fallback(client, query, fallback_policy, wac_segments).await;
+            let result = run_with_fallback(query, fallback_policy, |url| async move {
+                try_fetch_area_data(client, &url, wac_segments, kind).await
+            })
+            .await;
 
             // update progress bar
             let _pb_update_result = pb
@@ -293,6 +479,95 @@ async fn run_wac_queries(
         None => response_rows.to_vec(),
     };
     Ok(LodesWacResponse {
+        rows: aggregated_rows,
+        selected_years,
+    })
+}
+
+async fn run_od_queries(
+    client: &RetryClient,
+    queries: &[LodesQuery],
+    od_segments: &[OdJobSegment],
+    agg: Option<(GeoidType, NumericAggregation)>,
+    fallback_policy: FallbackPolicy,
+    preserve_years: bool,
+) -> Result<LodesOdResponse, LehdError> {
+    let pb_builder = kdam::BarBuilder::default()
+        .total(queries.len())
+        .desc("LODES OD downloads");
+    let pb = Arc::new(Mutex::new(
+        pb_builder.build().map_err(LehdError::ProgressBar)?,
+    ));
+
+    let responses = queries.iter().map(|query| {
+        let client = &client;
+        let od_segments = &od_segments;
+        let pb = pb.clone();
+        async move {
+            let result = run_with_fallback(query, fallback_policy, |url| async move {
+                try_fetch_od_data(client, &url, od_segments).await
+            })
+            .await;
+
+            let _pb_update_result = pb
+                .lock()
+                .map_err(|e| {
+                    LehdError::ProgressBar(format!("failure aquiring progress bar mutex lock: {e}"))
+                })
+                .and_then(|mut pb_guard| {
+                    pb_guard
+                        .update(1)
+                        .map_err(|e| LehdError::ProgressBar(format!("failure on pb update: {e}")))
+                })?;
+
+            match result? {
+                Some((year, data)) => Ok((Some((query.state_code.to_fips_string(), year)), data)),
+                None if fallback_policy == FallbackPolicy::FailAlways => {
+                    Err(LehdError::DataUnavailable {
+                        query: query.to_string(),
+                    })
+                }
+                None => {
+                    eprintln!("LODES data not available for {query} after exhausting fallback years; skipping");
+                    Ok((None, Vec::new()))
+                }
+            }
+        }
+    });
+
+    let responses = stream::iter(responses)
+        .buffer_unordered(MAX_CONCURRENT_DOWNLOADS)
+        .collect::<Vec<_>>()
+        .await
+        .into_iter()
+        .collect::<Result<Vec<_>, LehdError>>()?;
+    let mut selected_years = BTreeMap::new();
+    let mut response_rows = Vec::new();
+    for (selected_year, rows) in responses {
+        if preserve_years {
+            if let Some((state, year)) = selected_year {
+                if let Some(previous) = selected_years.insert(state.clone(), year) {
+                    if previous != year {
+                        return Err(LehdError::ConflictingSourceYears {
+                            state,
+                            previous,
+                            current: year,
+                        });
+                    }
+                }
+            }
+        }
+        response_rows.extend(rows);
+    }
+    eprintln!();
+
+    let aggregated_rows = match agg {
+        Some((output_geoid_type, agg)) => {
+            lodes_agg::aggregate_lodes_od(&response_rows, output_geoid_type, agg)?
+        }
+        None => response_rows,
+    };
+    Ok(LodesOdResponse {
         rows: aggregated_rows,
         selected_years,
     })
@@ -543,6 +818,164 @@ mod tests {
             .unwrap_err();
         assert!(err.to_string().contains("503"), "{err}");
         assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        server.abort();
+    }
+
+    fn gzip_rac_rows(state: &str) -> Vec<u8> {
+        let segments = WacSegment::value_variants();
+        let mut writer = csv::Writer::from_writer(Vec::new());
+        let mut header = vec!["h_geocode".to_string()];
+        header.extend(segments.iter().map(ToString::to_string));
+        header.push("createdate".to_string());
+        writer.write_record(header).unwrap();
+        for block in ["001", "002"] {
+            let mut row = vec![format!("{state}0010001001{block}")];
+            row.extend(segments.iter().map(|_| "15".to_string()));
+            row.push("20200101".to_string());
+            writer.write_record(row).unwrap();
+        }
+        let mut gzip = GzEncoder::new(Vec::new(), Compression::default());
+        gzip.write_all(&writer.into_inner().unwrap()).unwrap();
+        gzip.finish().unwrap()
+    }
+
+    fn gzip_od_rows() -> Vec<u8> {
+        let segments = OdJobSegment::value_variants();
+        let mut writer = csv::Writer::from_writer(Vec::new());
+        let mut header = vec!["w_geocode".to_string(), "h_geocode".to_string()];
+        header.extend(segments.iter().map(ToString::to_string));
+        header.push("createdate".to_string());
+        writer.write_record(header).unwrap();
+        for (w, h, val) in [
+            ("080310001001001", "080590001001001", "5"),
+            ("080310001001002", "080590001001002", "7"),
+        ] {
+            let mut row = vec![w.to_string(), h.to_string()];
+            row.extend(segments.iter().map(|_| val.to_string()));
+            row.push("20200101".to_string());
+            writer.write_record(row).unwrap();
+        }
+        let mut gzip = GzEncoder::new(Vec::new(), Compression::default());
+        gzip.write_all(&writer.into_inner().unwrap()).unwrap();
+        gzip.finish().unwrap()
+    }
+
+    #[tokio::test]
+    async fn rac_and_od_reject_non_lodes8_and_download_and_aggregate_lodes8() {
+        use crate::model::{LodesEdition, LodesJobType, OdPart, WorkplaceSegment};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let client: RetryClient = ClientBuilder::new(reqwest_middleware::reqwest::Client::new())
+            .with_init(move |request: RequestBuilder| {
+                let (client, request) = request.build_split();
+                let mut request = request.unwrap();
+                *request.url_mut() = format!("{base}{}", request.url().path()).parse().unwrap();
+                RequestBuilder::from_parts(client, request)
+            })
+            .build()
+            .into();
+        let server = tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut reader = BufReader::new(&mut socket);
+                let mut request = String::new();
+                reader.read_line(&mut request).await.unwrap();
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).await.unwrap() == 0 || line == "\r\n" {
+                        break;
+                    }
+                }
+                let (status, body) = if request.contains("co_rac_S000_JT00_2020") {
+                    (200, gzip_rac_rows("08"))
+                } else if request.contains("co_od_main_JT00_2020") {
+                    (200, gzip_od_rows())
+                } else {
+                    (404, Vec::new())
+                };
+                let headers = format!(
+                    "HTTP/1.1 {status} Test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                socket.write_all(headers.as_bytes()).await.unwrap();
+                socket.write_all(&body).await.unwrap();
+            }
+        });
+
+        let co = Geoid::try_from("08").unwrap();
+        let lodes7_rac = LodesDataset::RAC {
+            edition: LodesEdition::Lodes7,
+            job_type: LodesJobType::JT00,
+            segment: WorkplaceSegment::S000,
+            year: 2020,
+        }
+        .create_query(&co)
+        .unwrap();
+        let err = run_rac(&client, &[lodes7_rac], &[WacSegment::C000], None)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("LODES8 only"), "{err}");
+
+        let lodes7_od = LodesDataset::OD {
+            edition: LodesEdition::Lodes7,
+            job_type: LodesJobType::JT00,
+            od_part: OdPart::Main,
+            year: 2020,
+        }
+        .create_query(&co)
+        .unwrap();
+        let err = run_od(&client, &[lodes7_od], &[OdJobSegment::S000], None)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("LODES8 only"), "{err}");
+
+        let rac_query = LodesDataset::RAC {
+            edition: LodesEdition::Lodes8,
+            job_type: LodesJobType::JT00,
+            segment: WorkplaceSegment::S000,
+            year: 2021,
+        }
+        .create_query(&co)
+        .unwrap();
+        let rac_res = run_rac_with_fallback_and_metadata(
+            &client,
+            &[rac_query],
+            &[WacSegment::C000],
+            Some((GeoidType::County, NumericAggregation::Sum)),
+            FallbackPolicy::TryPreviousYears(1),
+        )
+        .await
+        .unwrap();
+        assert_eq!(rac_res.selected_years["08"], 2020);
+        assert_eq!(rac_res.rows.len(), 1);
+        assert_eq!(rac_res.rows[0].1[0].value, 30.0);
+
+        let od_query = LodesDataset::OD {
+            edition: LodesEdition::Lodes8,
+            job_type: LodesJobType::JT00,
+            od_part: OdPart::Main,
+            year: 2020,
+        }
+        .create_query(&co)
+        .unwrap();
+        let od_res = run_od_with_fallback_and_metadata(
+            &client,
+            &[od_query],
+            &[OdJobSegment::S000],
+            Some((GeoidType::County, NumericAggregation::Sum)),
+            FallbackPolicy::FailAlways,
+        )
+        .await
+        .unwrap();
+        assert_eq!(od_res.selected_years["08"], 2020);
+        assert_eq!(od_res.rows.len(), 1);
+        assert_eq!(od_res.rows[0].origin, Geoid::try_from("08059").unwrap());
+        assert_eq!(
+            od_res.rows[0].destination,
+            Geoid::try_from("08031").unwrap()
+        );
+        assert_eq!(od_res.rows[0].values[0].value, 12.0);
         server.abort();
     }
 }
