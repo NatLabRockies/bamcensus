@@ -1,5 +1,6 @@
 use crate::error::AcsError;
 use crate::model::{constants, AcsType, AcsVariableRegistry};
+use bamcensus_core::model::cache::CachePolicy;
 use bamcensus_core::ops::cache::DiskCache;
 use bamcensus_core::ops::http::{RetryClient, TransientError};
 use reqwest::StatusCode;
@@ -108,7 +109,17 @@ pub async fn load_or_fetch_variables_with_cache(
     let registry = fetch_variables(client, &url, year, acs_type).await?;
 
     if let Some(path) = &cache_path {
-        write_registry_cache(cache, path, &registry)?;
+        if let Err(e) = write_registry_cache(cache, path, &registry) {
+            match cache.config().policy {
+                CachePolicy::Refresh => return Err(e),
+                CachePolicy::Use | CachePolicy::Disabled => {
+                    log::warn!(
+                        "failed to write cached ACS variable index {}: {e}; continuing without caching",
+                        path.display()
+                    );
+                }
+            }
+        }
     }
 
     Ok(registry)
@@ -217,7 +228,7 @@ fn write_registry_cache(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bamcensus_core::model::cache::{CacheConfig, CachePolicy};
+    use bamcensus_core::model::cache::CacheConfig;
     use bamcensus_core::ops::http::RetryConfig;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
@@ -389,6 +400,94 @@ mod tests {
         let cache_path =
             variables_cache_path(&cache, Some(&base_url), 2020, AcsType::OneYear).unwrap();
         assert!(!cache_path.exists());
+        Ok(())
+    }
+
+    async fn spawn_variables_fixture_server(
+    ) -> Result<(String, tokio::task::JoinHandle<()>), Box<dyn std::error::Error>> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let base_url = format!("http://{}", listener.local_addr()?);
+        let server = tokio::spawn(async move {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                return;
+            };
+            let mut reader = BufReader::new(&mut socket);
+            let mut line = String::new();
+            loop {
+                line.clear();
+                match reader.read_line(&mut line).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) if line == "\r\n" => break,
+                    Ok(_) => {}
+                }
+            }
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                VARIABLES_FIXTURE.len(),
+                VARIABLES_FIXTURE
+            );
+            let _ = socket.write_all(response.as_bytes()).await;
+            let _ = socket.shutdown().await;
+        });
+        Ok((base_url, server))
+    }
+
+    #[tokio::test]
+    async fn use_policy_returns_registry_when_cache_write_fails(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let (base_url, server) = spawn_variables_fixture_server().await?;
+        let dir = TempDir::new()?;
+        let blocking_file = dir.path().join("unwritable-cache-root");
+        fs::write(&blocking_file, b"not a directory")?;
+
+        let cache = DiskCache::new(CacheConfig {
+            dir: Some(blocking_file),
+            policy: CachePolicy::Use,
+            max_age_secs: None,
+        });
+        let client = RetryClient::new(RetryConfig::Disabled);
+
+        let registry = load_or_fetch_variables_with_cache(
+            &client,
+            &cache,
+            Some(&base_url),
+            2023,
+            AcsType::FiveYear,
+        )
+        .await?;
+        server.await?;
+
+        assert!(registry.is_valid_get_variable("B01001_001E"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn refresh_policy_propagates_error_when_cache_write_fails(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let (base_url, server) = spawn_variables_fixture_server().await?;
+        let dir = TempDir::new()?;
+        let blocking_file = dir.path().join("unwritable-cache-root");
+        fs::write(&blocking_file, b"not a directory")?;
+
+        let cache = DiskCache::new(CacheConfig {
+            dir: Some(blocking_file),
+            policy: CachePolicy::Refresh,
+            max_age_secs: None,
+        });
+        let client = RetryClient::new(RetryConfig::Disabled);
+
+        let err = load_or_fetch_variables_with_cache(
+            &client,
+            &cache,
+            Some(&base_url),
+            2023,
+            AcsType::FiveYear,
+        )
+        .await
+        .unwrap_err();
+        server.await?;
+
+        assert!(matches!(err, AcsError::Io { .. }));
         Ok(())
     }
 }
