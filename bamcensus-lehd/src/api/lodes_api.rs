@@ -229,19 +229,17 @@ pub async fn run_od_with_fallback(
     agg: Option<(GeoidType, NumericAggregation)>,
     fallback_policy: FallbackPolicy,
 ) -> Result<Vec<OdRecord>, LehdError> {
-    Ok(
-        run_od_queries(
-            client,
-            queries,
-            od_segments,
-            agg,
-            fallback_policy,
-            false,
-            ChecksumPolicy::BestEffort,
-        )
-        .await?
-        .rows,
+    Ok(run_od_queries(
+        client,
+        queries,
+        od_segments,
+        agg,
+        fallback_policy,
+        false,
+        ChecksumPolicy::BestEffort,
     )
+    .await?
+    .rows)
 }
 
 /// Runs OD queries while preserving the successful source year for each workplace state.
@@ -494,7 +492,6 @@ async fn run_od_queries(
         selected_years,
     })
 }
-
 
 async fn try_fetch_area_data(
     client: &RetryClient,

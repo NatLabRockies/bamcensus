@@ -15,11 +15,7 @@ pub enum AreaKind {
 }
 
 /// Verifies the computed SHA-256 digest against an expected `.csv.sha256sum` digest, if present.
-fn verify_digest(
-    actual: [u8; 32],
-    expected: Option<[u8; 32]>,
-    url: &str,
-) -> Result<(), LehdError> {
+fn verify_digest(actual: [u8; 32], expected: Option<[u8; 32]>, url: &str) -> Result<(), LehdError> {
     if let Some(expected_bytes) = expected {
         if actual != expected_bytes {
             return Err(LehdError::ChecksumMismatch {

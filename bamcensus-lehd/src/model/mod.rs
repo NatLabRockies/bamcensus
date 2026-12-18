@@ -1,5 +1,5 @@
-pub mod constants;
 mod checksum_policy;
+pub mod constants;
 mod fallback_policy;
 mod lodes_dataset;
 mod lodes_edition;
