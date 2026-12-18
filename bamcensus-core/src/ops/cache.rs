@@ -98,6 +98,9 @@ impl DiskCache {
     }
 
     /// Atomically publishes a populated temporary file to `cache_path`.
+    ///
+    /// Under [`CachePolicy::Use`], an existing entry is preserved only if it is still
+    /// fresh; expired entries are atomically replaced.
     pub fn persist_temp_file(&self, temp: NamedTempFile, cache_path: &Path) -> io::Result<()> {
         match self.config.policy {
             CachePolicy::Disabled => Ok(()),
@@ -105,10 +108,29 @@ impl DiskCache {
             CachePolicy::Use => match temp.persist_noclobber(cache_path) {
                 Ok(_) => Ok(()),
                 Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists || cache_path.exists() => {
-                    Ok(())
+                    if self.is_fresh(cache_path) {
+                        Ok(())
+                    } else {
+                        e.file
+                            .persist(cache_path)
+                            .map(|_| ())
+                            .map_err(|err| err.error)
+                    }
                 }
                 Err(e) => Err(e.error),
             },
+        }
+    }
+
+    /// Atomically publishes a populated temporary file to `cache_path`, replacing any
+    /// existing entry even when [`CachePolicy::Use`] would otherwise consider it fresh
+    /// (for example, after rejecting a corrupt or version-mismatched cached file).
+    pub fn replace_temp_file(&self, temp: NamedTempFile, cache_path: &Path) -> io::Result<()> {
+        match self.config.policy {
+            CachePolicy::Disabled => Ok(()),
+            CachePolicy::Refresh | CachePolicy::Use => {
+                temp.persist(cache_path).map(|_| ()).map_err(|e| e.error)
+            }
         }
     }
 }
@@ -177,5 +199,64 @@ mod tests {
             resolved,
             dir.path().join("tiger").join("GENZ2020/shp/cb.zip")
         );
+    }
+
+    #[test]
+    fn use_policy_preserves_fresh_entry_but_replaces_expired_entry() {
+        let dir = TempDir::new().unwrap();
+        let cache_path = dir.path().join("acs").join("variables.index.json");
+        fs::create_dir_all(cache_path.parent().unwrap()).unwrap();
+        fs::write(&cache_path, b"existing-fresh").unwrap();
+
+        // Fresh concurrent entry must not be clobbered.
+        let fresh_cache = DiskCache::new(CacheConfig {
+            dir: Some(dir.path().to_path_buf()),
+            policy: CachePolicy::Use,
+            max_age_secs: None,
+        });
+        let mut temp = fresh_cache
+            .prepare_temp_file(&cache_path, ".acs-", ".part")
+            .unwrap();
+        temp.write_all(b"new-value").unwrap();
+        fresh_cache.persist_temp_file(temp, &cache_path).unwrap();
+        assert_eq!(fs::read(&cache_path).unwrap(), b"existing-fresh");
+
+        // Expired entry must be atomically replaced.
+        let expired_cache = DiskCache::new(CacheConfig {
+            dir: Some(dir.path().to_path_buf()),
+            policy: CachePolicy::Use,
+            max_age_secs: Some(0),
+        });
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(!expired_cache.is_fresh(&cache_path));
+
+        let mut temp = expired_cache
+            .prepare_temp_file(&cache_path, ".acs-", ".part")
+            .unwrap();
+        temp.write_all(b"refreshed-value").unwrap();
+        expired_cache.persist_temp_file(temp, &cache_path).unwrap();
+        assert_eq!(fs::read(&cache_path).unwrap(), b"refreshed-value");
+    }
+
+    #[test]
+    fn replace_temp_file_overwrites_fresh_entry_under_use_policy() {
+        let dir = TempDir::new().unwrap();
+        let cache_path = dir.path().join("acs").join("variables.index.json");
+        fs::create_dir_all(cache_path.parent().unwrap()).unwrap();
+        fs::write(&cache_path, b"corrupt-or-mismatched").unwrap();
+
+        let cache = DiskCache::new(CacheConfig {
+            dir: Some(dir.path().to_path_buf()),
+            policy: CachePolicy::Use,
+            max_age_secs: None,
+        });
+        assert!(cache.is_fresh(&cache_path));
+
+        let mut temp = cache
+            .prepare_temp_file(&cache_path, ".acs-", ".part")
+            .unwrap();
+        temp.write_all(b"repaired").unwrap();
+        cache.replace_temp_file(temp, &cache_path).unwrap();
+        assert_eq!(fs::read(&cache_path).unwrap(), b"repaired");
     }
 }

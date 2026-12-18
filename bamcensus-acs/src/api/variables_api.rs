@@ -69,6 +69,7 @@ pub async fn load_or_fetch_variables_with_cache(
     acs_type: AcsType,
 ) -> Result<AcsVariableRegistry, AcsError> {
     let cache_path = variables_cache_path(cache, base_url, year, acs_type);
+    let mut replace_existing = false;
 
     if let Some(path) = &cache_path {
         if cache.is_fresh(path) {
@@ -87,12 +88,14 @@ pub async fn load_or_fetch_variables_with_cache(
                             "cached ACS variable index {} has mismatched metadata/version; refreshing",
                             path.display()
                         );
+                        replace_existing = true;
                     }
                     Err(e) => {
                         log::warn!(
                             "failed to parse cached ACS variable index {}: {e}; refreshing",
                             path.display()
                         );
+                        replace_existing = true;
                     }
                 },
                 Err(e) => {
@@ -100,6 +103,7 @@ pub async fn load_or_fetch_variables_with_cache(
                         "failed to read cached ACS variable index {}: {e}; refreshing",
                         path.display()
                     );
+                    replace_existing = true;
                 }
             }
         }
@@ -109,7 +113,7 @@ pub async fn load_or_fetch_variables_with_cache(
     let registry = fetch_variables(client, &url, year, acs_type).await?;
 
     if let Some(path) = &cache_path {
-        if let Err(e) = write_registry_cache(cache, path, &registry) {
+        if let Err(e) = write_registry_cache(cache, path, &registry, replace_existing) {
             match cache.config().policy {
                 CachePolicy::Refresh => return Err(e),
                 CachePolicy::Use | CachePolicy::Disabled => {
@@ -183,6 +187,7 @@ fn write_registry_cache(
     cache: &DiskCache,
     cache_path: &Path,
     registry: &AcsVariableRegistry,
+    replace_existing: bool,
 ) -> Result<(), AcsError> {
     let encoded = serde_json::to_vec(registry).map_err(|source| AcsError::Io {
         context: format!(
@@ -214,15 +219,18 @@ fn write_registry_cache(
         ),
         source,
     })?;
-    cache
-        .persist_temp_file(temp, cache_path)
-        .map_err(|source| AcsError::Io {
-            context: format!(
-                "failure publishing cached ACS variable index {}",
-                cache_path.display()
-            ),
-            source,
-        })
+    let publish_result = if replace_existing {
+        cache.replace_temp_file(temp, cache_path)
+    } else {
+        cache.persist_temp_file(temp, cache_path)
+    };
+    publish_result.map_err(|source| AcsError::Io {
+        context: format!(
+            "failure publishing cached ACS variable index {}",
+            cache_path.display()
+        ),
+        source,
+    })
 }
 
 #[cfg(test)]
@@ -488,6 +496,46 @@ mod tests {
         server.await?;
 
         assert!(matches!(err, AcsError::Io { .. }));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn use_policy_replaces_corrupt_or_mismatched_cache_entry(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let (base_url, server) = spawn_variables_fixture_server().await?;
+        let dir = TempDir::new()?;
+        let cache = DiskCache::new(CacheConfig {
+            dir: Some(dir.path().to_path_buf()),
+            policy: CachePolicy::Use,
+            max_age_secs: None,
+        });
+        let cache_path =
+            variables_cache_path(&cache, Some(&base_url), 2023, AcsType::FiveYear).unwrap();
+        fs::create_dir_all(cache_path.parent().unwrap())?;
+        fs::write(&cache_path, b"{not valid json")?;
+
+        let client = RetryClient::new(RetryConfig::Disabled);
+        let first = load_or_fetch_variables_with_cache(
+            &client,
+            &cache,
+            Some(&base_url),
+            2023,
+            AcsType::FiveYear,
+        )
+        .await?;
+        server.await?;
+        assert!(first.is_valid_get_variable("B01001_001E"));
+
+        // Repaired cache must now be readable without hitting the server (server already exited).
+        let cached = load_or_fetch_variables_with_cache(
+            &client,
+            &cache,
+            Some(&base_url),
+            2023,
+            AcsType::FiveYear,
+        )
+        .await?;
+        assert_eq!(first, cached);
         Ok(())
     }
 }
