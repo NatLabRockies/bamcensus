@@ -102,6 +102,7 @@ pub fn classify_lehd_err(err: &LehdError) -> PyErrorKind {
         | LehdError::UnknownWacSegment { .. }
         | LehdError::UnknownOdSegment { .. }
         | LehdError::UnsupportedEdition { .. }
+        | LehdError::UnsupportedChecksums { .. }
         | LehdError::InvalidFallbackPolicy(_)
         | LehdError::UnavailableStateYear { .. }
         | LehdError::DataUnavailable { .. }
@@ -109,9 +110,13 @@ pub fn classify_lehd_err(err: &LehdError) -> PyErrorKind {
         LehdError::HttpMiddleware { .. }
         | LehdError::Http { .. }
         | LehdError::HttpStatus { .. } => PyErrorKind::Connection,
-        LehdError::Csv { .. } | LehdError::AggregationErrors { .. } | LehdError::ProgressBar(_) => {
-            PyErrorKind::Runtime
-        }
+        LehdError::Csv { .. }
+        | LehdError::ChecksumMissing { .. }
+        | LehdError::InvalidChecksum { .. }
+        | LehdError::ChecksumMismatch { .. }
+        | LehdError::Io { .. }
+        | LehdError::AggregationErrors { .. }
+        | LehdError::ProgressBar(_) => PyErrorKind::Runtime,
     }
 }
 

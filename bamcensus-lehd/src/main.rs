@@ -4,7 +4,8 @@ use bamcensus_core::ops::cli;
 use bamcensus_core::ops::http::RetryClient;
 use bamcensus_lehd::api::lodes_api;
 use bamcensus_lehd::model::{
-    LodesDataset, LodesEdition, LodesJobType, WacSegment, WorkplaceSegment,
+    ChecksumPolicy, FallbackPolicy, LodesDataset, LodesEdition, LodesJobType, WacSegment,
+    WorkplaceSegment,
 };
 use bamcensus_lehd::LehdError;
 use clap::Parser;
@@ -35,6 +36,9 @@ pub struct LodesCliArgs {
     /// function to aggregate result value
     #[arg(long)]
     agg_fn: Option<NumericAggregation>,
+    /// require SHA-256 checksum verification (fails on missing .sha256sum or LODES7/earlier)
+    #[arg(long, default_value_t = false)]
+    strict: bool,
     // todo: use clap.Parser's subcommand structures to flip between WAC, OD, and RAC data since they
     // are structurally different
 }
@@ -73,13 +77,17 @@ async fn run(args: LodesCliArgs) -> Result<(), LehdError> {
 
     println!("executing LODES download");
     let client = RetryClient::default();
-    let agg_rows = lodes_api::run_wac(
+    let checksum_policy = ChecksumPolicy::from_strict(args.strict);
+    let agg_rows = lodes_api::run_wac_with_options(
         &client,
         &queries,
         &wac_segments,
         Some((output_geoid_type, agg_fn)),
+        FallbackPolicy::FailAlways,
+        checksum_policy,
     )
-    .await?;
+    .await?
+    .rows;
 
     let n_res = agg_rows.len();
     println!("{n_res} agg rows");

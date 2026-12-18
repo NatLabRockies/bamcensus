@@ -7,8 +7,8 @@ use crate::ops::output::{write_lodes_od_output, write_lodes_output};
 use bamcensus_core::model::identifier::GeoidType;
 use bamcensus_core::ops::http::RetryClient;
 use bamcensus_lehd::model::{
-    FallbackPolicy, LodesDataset, LodesEdition, LodesJobType, OdJobSegment, OdPart, WacSegment,
-    WorkplaceSegment,
+    ChecksumPolicy, FallbackPolicy, LodesDataset, LodesEdition, LodesJobType, OdJobSegment, OdPart,
+    WacSegment, WorkplaceSegment,
 };
 use bamcensus_lehd::LehdError;
 use clap::{Args, Parser, Subcommand};
@@ -73,6 +73,9 @@ pub struct LodesTigerWacApi {
     /// retain all TIGER/Line DBF attributes on output rows
     #[arg(long, default_value_t = false)]
     pub keep_tiger_fields: bool,
+    /// require SHA-256 checksum verification (fails on missing .sha256sum or LODES7/earlier)
+    #[arg(long, default_value_t = false)]
+    pub strict: bool,
 }
 
 #[derive(Args, Debug)]
@@ -109,6 +112,9 @@ pub struct LodesTigerRacApi {
     /// retain all TIGER/Line DBF attributes on output rows
     #[arg(long, default_value_t = false)]
     pub keep_tiger_fields: bool,
+    /// require SHA-256 checksum verification (fails on missing .sha256sum or LODES7/earlier)
+    #[arg(long, default_value_t = false)]
+    pub strict: bool,
 }
 
 #[derive(Args, Debug)]
@@ -151,6 +157,9 @@ pub struct LodesTigerOdApi {
     /// retain all TIGER/Line DBF attributes on output rows
     #[arg(long, default_value_t = false)]
     pub keep_tiger_fields: bool,
+    /// require SHA-256 checksum verification (fails on missing .sha256sum or LODES7/earlier)
+    #[arg(long, default_value_t = false)]
+    pub strict: bool,
 }
 
 fn parse_fallback_policy(s: &str) -> Result<FallbackPolicy, LehdError> {
@@ -184,7 +193,7 @@ async fn run_wac(args: &LodesTigerWacApi) -> Result<(), BamcensusError> {
         .collect::<Result<Vec<_>, _>>()?;
 
     let client = RetryClient::default();
-    let res = lodes_tiger::run_region_with_options(
+    let res = lodes_tiger::run_region_with_checksum_policy(
         &client,
         &region,
         &wildcard,
@@ -192,6 +201,7 @@ async fn run_wac(args: &LodesTigerWacApi) -> Result<(), BamcensusError> {
         &dataset,
         args.fallback,
         args.keep_tiger_fields,
+        ChecksumPolicy::from_strict(args.strict),
     )
     .await?;
     println!(
@@ -256,7 +266,7 @@ async fn run_rac(args: &LodesTigerRacApi) -> Result<(), BamcensusError> {
         .collect::<Result<Vec<_>, _>>()?;
 
     let client = RetryClient::default();
-    let res = lodes_tiger::run_region_with_options(
+    let res = lodes_tiger::run_region_with_checksum_policy(
         &client,
         &region,
         &wildcard,
@@ -264,6 +274,7 @@ async fn run_rac(args: &LodesTigerRacApi) -> Result<(), BamcensusError> {
         &dataset,
         args.fallback,
         args.keep_tiger_fields,
+        ChecksumPolicy::from_strict(args.strict),
     )
     .await?;
     println!(
@@ -318,7 +329,7 @@ async fn run_od(args: &LodesTigerOdApi) -> Result<(), BamcensusError> {
         .collect::<Result<Vec<_>, _>>()?;
 
     let client = RetryClient::default();
-    let res = lodes_tiger::run_od_region_with_options(
+    let res = lodes_tiger::run_od_region_with_checksum_policy(
         &client,
         &region,
         &wildcard,
@@ -327,6 +338,7 @@ async fn run_od(args: &LodesTigerOdApi) -> Result<(), BamcensusError> {
         args.join,
         args.fallback,
         args.keep_tiger_fields,
+        ChecksumPolicy::from_strict(args.strict),
     )
     .await?;
     println!(

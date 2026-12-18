@@ -1,3 +1,4 @@
+mod checksum_policy;
 pub mod constants;
 mod fallback_policy;
 mod lodes_dataset;
@@ -14,6 +15,7 @@ mod wac_segment;
 mod wac_value;
 mod workplace_segment;
 
+pub use checksum_policy::ChecksumPolicy;
 pub use fallback_policy::{FallbackPolicy, DEFAULT_FALLBACK_YEARS};
 pub use lodes_dataset::LodesDataset;
 pub use lodes_edition::LodesEdition;

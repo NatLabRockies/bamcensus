@@ -43,6 +43,11 @@ impl LodesEdition {
         }
     }
 
+    /// Returns true if this LODES edition publishes `.csv.sha256sum` files for downloads.
+    pub fn supports_checksums(&self) -> bool {
+        matches!(self, LodesEdition::Lodes8)
+    }
+
     pub fn create_url(
         &self,
         state_code: &str,

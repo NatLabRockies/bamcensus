@@ -23,6 +23,29 @@ pub enum LehdError {
         edition: LodesEdition,
     },
 
+    #[error("{edition} does not support checksums for verification (required by --strict flag)")]
+    UnsupportedChecksums { edition: LodesEdition },
+
+    #[error("LODES checksum file not found (required by --strict flag): {url}")]
+    ChecksumMissing { url: String },
+
+    #[error("invalid LODES checksum file at {url}: {reason}")]
+    InvalidChecksum { url: String, reason: String },
+
+    #[error("LODES checksum mismatch for {url}: expected {expected}, got {actual}")]
+    ChecksumMismatch {
+        url: String,
+        expected: String,
+        actual: String,
+    },
+
+    #[error("failure reading LODES stream from {url}: {source}")]
+    Io {
+        url: String,
+        #[source]
+        source: std::io::Error,
+    },
+
     #[error("{0}")]
     InvalidFallbackPolicy(String),
 
