@@ -13,7 +13,10 @@ pub fn variables_url(base_url: Option<&str>, year: u64, acs_type: AcsType) -> St
     let base = base_url
         .unwrap_or(constants::BASE_URL)
         .trim_end_matches('/');
-    format!("{base}/{year}/acs/{}/variables.json", acs_type.to_directory_name())
+    format!(
+        "{base}/{year}/acs/{}/variables.json",
+        acs_type.to_directory_name()
+    )
 }
 
 fn source_tag(base_url: Option<&str>) -> String {
@@ -51,7 +54,8 @@ pub async fn load_or_fetch_variables(
     year: u64,
     acs_type: AcsType,
 ) -> Result<AcsVariableRegistry, AcsError> {
-    load_or_fetch_variables_with_cache(client, &DiskCache::default(), base_url, year, acs_type).await
+    load_or_fetch_variables_with_cache(client, &DiskCache::default(), base_url, year, acs_type)
+        .await
 }
 
 /// Loads the [`AcsVariableRegistry`] using the supplied [`DiskCache`], fetching and
@@ -250,9 +254,13 @@ mod tests {
         let p1 = variables_cache_path(&cache, None, 2022, AcsType::OneYear).unwrap();
         let p2 = variables_cache_path(&cache, None, 2022, AcsType::FiveYear).unwrap();
         let p3 = variables_cache_path(&cache, None, 2023, AcsType::FiveYear).unwrap();
-        let p4 =
-            variables_cache_path(&cache, Some("http://localhost:8080/data"), 2022, AcsType::FiveYear)
-                .unwrap();
+        let p4 = variables_cache_path(
+            &cache,
+            Some("http://localhost:8080/data"),
+            2022,
+            AcsType::FiveYear,
+        )
+        .unwrap();
 
         assert_ne!(p1, p2);
         assert_ne!(p2, p3);
@@ -344,7 +352,9 @@ mod tests {
                 }
             }
             let _ = socket
-                .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
                 .await;
             let _ = socket.shutdown().await;
         });
@@ -368,7 +378,14 @@ mod tests {
         .unwrap_err();
         server.await?;
 
-        assert!(matches!(err, AcsError::DatasetUnavailable { year: 2020, acs_type: AcsType::OneYear, .. }));
+        assert!(matches!(
+            err,
+            AcsError::DatasetUnavailable {
+                year: 2020,
+                acs_type: AcsType::OneYear,
+                ..
+            }
+        ));
         let cache_path =
             variables_cache_path(&cache, Some(&base_url), 2020, AcsType::OneYear).unwrap();
         assert!(!cache_path.exists());

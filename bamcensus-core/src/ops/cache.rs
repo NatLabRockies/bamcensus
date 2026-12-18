@@ -84,7 +84,10 @@ impl DiskCache {
         let parent = cache_path.parent().ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
-                format!("cache path has no parent directory: {}", cache_path.display()),
+                format!(
+                    "cache path has no parent directory: {}",
+                    cache_path.display()
+                ),
             )
         })?;
         fs::create_dir_all(parent)?;
@@ -98,15 +101,10 @@ impl DiskCache {
     pub fn persist_temp_file(&self, temp: NamedTempFile, cache_path: &Path) -> io::Result<()> {
         match self.config.policy {
             CachePolicy::Disabled => Ok(()),
-            CachePolicy::Refresh => temp
-                .persist(cache_path)
-                .map(|_| ())
-                .map_err(|e| e.error),
+            CachePolicy::Refresh => temp.persist(cache_path).map(|_| ()).map_err(|e| e.error),
             CachePolicy::Use => match temp.persist_noclobber(cache_path) {
                 Ok(_) => Ok(()),
-                Err(e)
-                    if e.error.kind() == io::ErrorKind::AlreadyExists || cache_path.exists() =>
-                {
+                Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists || cache_path.exists() => {
                     Ok(())
                 }
                 Err(e) => Err(e.error),
@@ -135,7 +133,9 @@ mod tests {
         });
 
         assert!(cache.root_dir().is_none());
-        assert!(cache.resolve_path("tiger", Path::new("sample.zip")).is_none());
+        assert!(cache
+            .resolve_path("tiger", Path::new("sample.zip"))
+            .is_none());
         assert!(!cache.is_fresh(&file));
     }
 
@@ -173,6 +173,9 @@ mod tests {
         let resolved = cache
             .resolve_path("tiger", Path::new("/GENZ2020/shp/cb.zip"))
             .unwrap();
-        assert_eq!(resolved, dir.path().join("tiger").join("GENZ2020/shp/cb.zip"));
+        assert_eq!(
+            resolved,
+            dir.path().join("tiger").join("GENZ2020/shp/cb.zip")
+        );
     }
 }
