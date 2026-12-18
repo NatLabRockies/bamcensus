@@ -90,7 +90,7 @@ impl AcsVariableRegistry {
                             label: format!("Attribute for {name}: {}", meta.label),
                             concept: meta.concept.clone(),
                             group: meta.group.clone(),
-                            predicate_type: meta.predicate_type.clone(),
+                            predicate_type: None,
                             predicate_only: false,
                         },
                     ));
@@ -284,6 +284,50 @@ mod tests {
         assert!(!reg.is_valid_get_variable("for"));
         assert!(!reg.is_valid_get_variable("in"));
         assert!(!reg.is_valid_get_variable("DOES_NOT_EXIST"));
+
+        assert_eq!(
+            reg.get("B01001_001E").unwrap().predicate_type.as_deref(),
+            Some("int")
+        );
+        // Derived attributes must not inherit the parent estimate's predicate_type.
+        assert_eq!(reg.get("B01001_001EA").unwrap().predicate_type, None);
+        assert_eq!(reg.get("B01001_001M").unwrap().predicate_type, None);
+        assert_eq!(reg.get("B01001_001MA").unwrap().predicate_type, None);
+    }
+
+    #[test]
+    fn attribute_with_own_entry_keeps_its_own_predicate_type() {
+        let json = r#"{
+          "variables": {
+            "B01001_001E": {
+              "label": "Estimate!!Total:",
+              "concept": "Sex by Age",
+              "predicateType": "int",
+              "group": "B01001",
+              "attributes": "B01001_001EA,B01001_001M"
+            },
+            "B01001_001EA": {
+              "label": "Annotation of Estimate!!Total:",
+              "concept": "Sex by Age",
+              "predicateType": "string",
+              "group": "B01001"
+            }
+          }
+        }"#;
+
+        let reg = AcsVariableRegistry::from_census_json(
+            2023,
+            AcsType::FiveYear,
+            json.as_bytes(),
+            "https://example.test/variables.json",
+        )
+        .unwrap();
+
+        assert_eq!(
+            reg.get("B01001_001EA").unwrap().predicate_type.as_deref(),
+            Some("string")
+        );
+        assert_eq!(reg.get("B01001_001M").unwrap().predicate_type, None);
     }
 
     #[test]
