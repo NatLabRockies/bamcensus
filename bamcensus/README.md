@@ -133,9 +133,14 @@ Queries American Community Survey (ACS) data and joins it with TIGER/Line geomet
 - `--output-format` (optional): `csv`, `geo-json` (alias `geojson`), or `shapefile` (alias `shp`). Inferred from `--output-file` extension if omitted; defaults to `csv`.
 - `--keep-tiger-fields` (optional): Retain all TIGER/Line DBF attributes on output rows/features (colliding names are prefixed with `tiger_`).
 
+**Subcommands:**
+- `download`: Query ACS data and join with TIGER/Line geometries.
+- `search`: Search cached or live Census `variables.json` by case-insensitive substring (`--year`, `--acs-type`, `--query`, `--limit`, `--json`). Does not require `CENSUS_API_TOKEN`.
+- `validate`: Validate comma-separated ACS variable names against cached or live `variables.json` (`--year`, `--acs-type`, `--variables`). Does not require `CENSUS_API_TOKEN`.
+
 **Examples:**
 ```sh
-./target/release/acs_tiger_app \
+./target/release/acs_tiger_app download \
   --geoids=08031,08059 \
   --year=2020 \
   --acs-query=NAME,B01001_001E \
@@ -143,7 +148,7 @@ Queries American Community Survey (ACS) data and joins it with TIGER/Line geomet
   --output-resolution=census-tract \
   --output-file=output.csv
 
-./target/release/bamcensus acs \
+./target/release/bamcensus acs download \
   --polygon="POLYGON ((-104.99 39.74, -104.98 39.74, -104.98 39.75, -104.99 39.75, -104.99 39.74))" \
   --spatial-predicate=intersects \
   --year=2020 \
@@ -151,6 +156,15 @@ Queries American Community Survey (ACS) data and joins it with TIGER/Line geomet
   --acs-type=five-year \
   --output-resolution=census-tract \
   --output-file=polygon_acs.csv
+
+./target/release/bamcensus acs search \
+  --year=2022 \
+  --query="median household income" \
+  --limit=10
+
+./target/release/bamcensus acs validate \
+  --year=2022 \
+  --variables=NAME,B19013_001E
 ```
 
 ---
