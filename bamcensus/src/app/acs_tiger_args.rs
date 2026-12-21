@@ -221,8 +221,6 @@ impl AcsValidateArgs {
         let variables: Vec<String> = self
             .variables
             .split(',')
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
             .map(String::from)
             .collect();
         let client = RetryClient::default();
