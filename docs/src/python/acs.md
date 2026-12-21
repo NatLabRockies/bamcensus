@@ -34,7 +34,9 @@ print(gdf.head())
 | `acs_query` / `variables` | Variable names as a comma-separated string or iterable. |
 | `acs_type` | `"five_year"` *(default)* or `"one_year"`. |
 | `acs_token` / `acs_api_token` | Census API token (defaults to `CENSUS_API_TOKEN` env var). |
+| `base_url` | Optional custom ACS API base URL (defaults to the Census API). |
 | `keep_tiger_fields` | `True` to retain all TIGER DBF attributes (`False` by default). |
+| `max_retries` | Maximum number of retries for transient HTTP/streaming failures (defaults to `3`). |
 
 ---
 
@@ -71,4 +73,4 @@ bamcensus.validate_acs_variables(
 
 Passing `query=""` *(the default)* returns the first `limit` queryable variables without filtering. Each returned `dict` contains `name`, `label`, `concept`, `group`, and `predicate_type`.
 
-The underlying catalog is loaded from the official Census Bureau `variables.json` endpoint (`https://api.census.gov/data/{year}/acs/{acs1|acs5}/variables.json`, documented in the [Census Data API User Guide](https://www.census.gov/data/developers/guidance/api-user-guide.html)) and cached locally after the first fetch.
+The underlying catalog is loaded from the official Census Bureau `variables.json` endpoint (`https://api.census.gov/data/{year}/acs/{acs1|acs5}/variables.json`, documented in the [Census Data API User Guide](https://www.census.gov/data/developers/guidance/api-user-guide.html)) and cached locally after the first fetch. Both `search_acs_variables` and `validate_acs_variables` also accept `base_url`, `cache_policy` (`"use"`, `"refresh"`, or `"disabled"`), `cache_dir`, `max_age_secs`, and `max_retries`.

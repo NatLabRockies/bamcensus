@@ -1,12 +1,17 @@
 use crate::error::{geoid_err_to_py, spatial_err_to_py, tiger_err_to_py};
+use bamcensus_core::model::cache::{CacheConfig, CachePolicy};
 use bamcensus_core::model::identifier::{Geoid, GeoidType};
 use bamcensus_core::model::spatial::{RegionFilter, SpatialPredicate};
+use bamcensus_core::ops::cache::DiskCache;
+use bamcensus_core::ops::http::RetryClient;
 use bamcensus_tiger::model::{TigerAttributes, TigerFieldValue};
 use bamcensus_tiger::ops::geometry_io::parse_geometry_input;
 use itertools::Itertools;
 use pyo3::types::{PyDict, PyNone};
 use pyo3::{exceptions::PyValueError, prelude::*};
 use serde::de;
+use std::num::NonZeroUsize;
+use std::path::PathBuf;
 use std::str::FromStr;
 
 pub fn get_opt_string(key: &str, map: Option<&Bound<'_, PyDict>>) -> PyResult<Option<String>> {
@@ -71,6 +76,75 @@ pub fn get_opt_bool(key: &str, map: Option<&Bound<'_, PyDict>>) -> PyResult<Opti
         .extract()
         .map_err(|e| PyValueError::new_err(format!("value at {key} is not bool. error: {e}")))?;
     Ok(Some(val))
+}
+
+pub fn get_opt_u32(key: &str, map: Option<&Bound<'_, PyDict>>) -> PyResult<Option<u32>> {
+    let Some(map) = map else {
+        return Ok(None);
+    };
+    let item_opt = map
+        .get_item(key)
+        .map_err(|e| PyValueError::new_err(format!("failure retrieving key {key}: {e}")))?;
+    let Some(item) = item_opt else {
+        return Ok(None);
+    };
+    if item.is_none() {
+        return Ok(None);
+    }
+    let val: u32 = item
+        .extract()
+        .map_err(|e| PyValueError::new_err(format!("value at {key} is not u32. error: {e}")))?;
+    Ok(Some(val))
+}
+
+pub fn build_retry_client(max_retries: Option<u32>) -> RetryClient {
+    RetryClient::builder()
+        .with_optional_max_retries(max_retries)
+        .build()
+}
+
+pub fn get_retry_client(map: Option<&Bound<'_, PyDict>>) -> PyResult<RetryClient> {
+    let max_retries = get_opt_u32("max_retries", map)?;
+    Ok(build_retry_client(max_retries))
+}
+
+pub fn parse_nonzero_usize(value: Option<usize>, name: &str) -> PyResult<Option<NonZeroUsize>> {
+    match value {
+        None => Ok(None),
+        Some(0) => Err(PyValueError::new_err(format!("{name} must be >= 1"))),
+        Some(n) => Ok(NonZeroUsize::new(n)),
+    }
+}
+
+pub fn parse_cache_policy(raw: Option<&str>) -> PyResult<CachePolicy> {
+    let Some(val) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(CachePolicy::Use);
+    };
+    match val.to_ascii_lowercase().as_str() {
+        "use" => Ok(CachePolicy::Use),
+        "refresh" => Ok(CachePolicy::Refresh),
+        "disabled" => Ok(CachePolicy::Disabled),
+        _ => Err(PyValueError::new_err(format!(
+            "unknown cache_policy '{val}'; expected 'use', 'refresh', or 'disabled'"
+        ))),
+    }
+}
+
+pub fn build_disk_cache(
+    cache_policy: Option<&str>,
+    cache_dir: Option<&str>,
+    max_age_secs: Option<u64>,
+) -> PyResult<DiskCache> {
+    let policy = parse_cache_policy(cache_policy)?;
+    let dir = cache_dir
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    Ok(DiskCache::new(CacheConfig {
+        dir,
+        policy,
+        max_age_secs,
+    }))
 }
 
 pub fn insert_tiger_attributes<'a>(

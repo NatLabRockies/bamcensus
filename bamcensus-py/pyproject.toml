@@ -16,10 +16,13 @@ classifiers = [
     "Topic :: Scientific/Engineering :: GIS"
 ]
 dynamic = ["version"]
+dependencies = []
+
 [project.optional-dependencies]
-tests = ["pytest"]
-plot = ["matplotlib", "contextily"]
-all = ["bamcensus[tests]", "bamcensus[plot]"]
+geo = ["geopandas", "pandas", "shapely"]
+tests = ["bamcensus[geo]", "pytest"]
+plot = ["bamcensus[geo]", "matplotlib", "contextily"]
+all = ["bamcensus[geo]", "bamcensus[plot]", "bamcensus[tests]"]
 
 [project.urls]
 Homepage = "https://github.com/NLR/bamcensus"
@@ -27,5 +30,5 @@ Homepage = "https://github.com/NLR/bamcensus"
 [tool.maturin]
 python-source = "python"
 features = ["pyo3/extension-module"]
-module-name = "bamcensus_py"
+module-name = "bamcensus.bamcensus_py"
 manifest-path = "Cargo.toml"
