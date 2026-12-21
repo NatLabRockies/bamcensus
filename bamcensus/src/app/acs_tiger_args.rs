@@ -187,12 +187,11 @@ impl AcsSearchArgs {
                     predicate_type: meta.predicate_type.as_deref(),
                 })
                 .collect();
-            let serialized = serde_json::to_string_pretty(&payload).map_err(|source| {
-                BamcensusError::Json {
+            let serialized =
+                serde_json::to_string_pretty(&payload).map_err(|source| BamcensusError::Json {
                     context: String::from("failure serializing ACS variable search results"),
                     source,
-                }
-            })?;
+                })?;
             println!("{serialized}");
             return Ok(());
         }
