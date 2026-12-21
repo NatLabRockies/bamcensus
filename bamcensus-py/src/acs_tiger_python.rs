@@ -1,13 +1,13 @@
 use crate::error::{bamcensus_err_to_py, classify_acs_err};
 use crate::py_args::{
-    get_opt_bool, get_opt_string, get_opt_string_deserializable, get_output_resolution,
-    get_raw_comma_separated, get_region_filter, insert_tiger_attributes,
+    build_disk_cache, build_retry_client, get_opt_bool, get_opt_string,
+    get_opt_string_deserializable, get_output_resolution, get_raw_comma_separated,
+    get_region_filter, get_retry_client, insert_tiger_attributes,
 };
 use bamcensus::app::acs_tiger::{self, AcsRegionQueryParams};
 use bamcensus_acs::api::variables_api;
 use bamcensus_acs::model::AcsType;
 use bamcensus_core::model::identifier::HasGeoidString;
-use bamcensus_core::ops::http::RetryClient;
 use geozero::ToWkt;
 use itertools::Itertools;
 use pyo3::types::PyDict;
@@ -38,6 +38,8 @@ pub fn run_acs_tiger_python<'a>(
     let region = get_region_filter(kwds)?;
     let output_resolution = get_output_resolution(kwds)?;
     let keep_tiger_fields = get_opt_bool("keep_tiger_fields", kwds)?.unwrap_or(false);
+    let base_url = get_opt_string("base_url", kwds)?;
+    let client = get_retry_client(kwds)?;
     let acs_api_token = match get_opt_string("acs_api_token", kwds)? {
         Some(t) => t,
         None => match get_opt_string("acs_token", kwds)? {
@@ -62,7 +64,7 @@ pub fn run_acs_tiger_python<'a>(
         })?;
 
     let params = AcsRegionQueryParams {
-        base_url: None,
+        base_url,
         year,
         acs_type,
         acs_get_query,
@@ -72,8 +74,8 @@ pub fn run_acs_tiger_python<'a>(
         keep_tiger_fields,
     };
 
-    let result = runtime
-        .block_on(acs_tiger::run_region(&params))
+    let result = py
+        .detach(|| runtime.block_on(acs_tiger::run_region_with_client(&client, &params)))
         .map_err(bamcensus_err_to_py)?;
 
     if !result.tiger_errors.is_empty() {
@@ -146,15 +148,23 @@ fn acs_err_to_py(err: bamcensus_acs::AcsError) -> PyErr {
 }
 
 #[pyfunction]
-#[pyo3(signature = (year, query="", acs_type=None, limit=25))]
+#[allow(clippy::too_many_arguments)]
+#[pyo3(signature = (year, query="", acs_type=None, limit=25, base_url=None, cache_policy=None, cache_dir=None, max_age_secs=None, max_retries=None))]
 pub fn search_acs_variables_python<'a>(
     year: u64,
     query: &str,
     acs_type: Option<&str>,
     limit: usize,
+    base_url: Option<&str>,
+    cache_policy: Option<&str>,
+    cache_dir: Option<&str>,
+    max_age_secs: Option<u64>,
+    max_retries: Option<u32>,
     py: Python<'a>,
 ) -> PyResult<Bound<'a, PyList>> {
     let acs_type = parse_acs_type(acs_type)?;
+    let cache = build_disk_cache(cache_policy, cache_dir, max_age_secs)?;
+    let client = build_retry_client(max_retries);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -162,11 +172,12 @@ pub fn search_acs_variables_python<'a>(
             PyRuntimeError::new_err(format!("failure creating async rust tokio runtime: {e}"))
         })?;
 
-    let client = RetryClient::default();
-    let registry = runtime
-        .block_on(variables_api::load_or_fetch_variables(
-            &client, None, year, acs_type,
-        ))
+    let registry = py
+        .detach(|| {
+            runtime.block_on(variables_api::load_or_fetch_variables_with_cache(
+                &client, &cache, base_url, year, acs_type,
+            ))
+        })
         .map_err(acs_err_to_py)?;
 
     let hits = registry
@@ -187,13 +198,22 @@ pub fn search_acs_variables_python<'a>(
 }
 
 #[pyfunction]
-#[pyo3(signature = (year, variables, acs_type=None))]
+#[allow(clippy::too_many_arguments)]
+#[pyo3(signature = (year, variables, acs_type=None, base_url=None, cache_policy=None, cache_dir=None, max_age_secs=None, max_retries=None))]
 pub fn validate_acs_variables_python(
     year: u64,
     variables: Vec<String>,
     acs_type: Option<&str>,
+    base_url: Option<&str>,
+    cache_policy: Option<&str>,
+    cache_dir: Option<&str>,
+    max_age_secs: Option<u64>,
+    max_retries: Option<u32>,
+    py: Python<'_>,
 ) -> PyResult<()> {
     let acs_type = parse_acs_type(acs_type)?;
+    let cache = build_disk_cache(cache_policy, cache_dir, max_age_secs)?;
+    let client = build_retry_client(max_retries);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -201,11 +221,12 @@ pub fn validate_acs_variables_python(
             PyRuntimeError::new_err(format!("failure creating async rust tokio runtime: {e}"))
         })?;
 
-    let client = RetryClient::default();
-    let registry = runtime
-        .block_on(variables_api::load_or_fetch_variables(
-            &client, None, year, acs_type,
-        ))
+    let registry = py
+        .detach(|| {
+            runtime.block_on(variables_api::load_or_fetch_variables_with_cache(
+                &client, &cache, base_url, year, acs_type,
+            ))
+        })
         .map_err(acs_err_to_py)?;
 
     registry.validate(&variables).map_err(acs_err_to_py)

@@ -173,22 +173,55 @@ def search_acs_variables(
     query: str = "",
     acs_type: str = "five_year",
     limit: int = 25,
+    base_url: Optional[str] = None,
+    cache_policy: Optional[str] = None,
+    cache_dir: Optional[Union[str, os.PathLike]] = None,
+    max_age_secs: Optional[int] = None,
+    max_retries: Optional[int] = None,
 ) -> list[dict[str, Any]]:
     """Search cached or live Census ACS variables by name, label, or concept."""
-    return list(_require_api().search_acs_variables_python(year, query, acs_type, limit))
+    cache_dir_str = os.fspath(cache_dir) if cache_dir is not None else None
+    return list(
+        _require_api().search_acs_variables_python(
+            year,
+            query,
+            acs_type,
+            limit,
+            base_url,
+            cache_policy,
+            cache_dir_str,
+            max_age_secs,
+            max_retries,
+        )
+    )
 
 
 def validate_acs_variables(
     year: int,
     variables: Union[str, Iterable[str]],
     acs_type: str = "five_year",
+    base_url: Optional[str] = None,
+    cache_policy: Optional[str] = None,
+    cache_dir: Optional[Union[str, os.PathLike]] = None,
+    max_age_secs: Optional[int] = None,
+    max_retries: Optional[int] = None,
 ) -> None:
     """Validate ACS variable names against cached or live Census ``variables.json``."""
     if isinstance(variables, str):
         var_list = [v.strip() for v in variables.split(",") if v.strip()]
     else:
         var_list = [str(v).strip() for v in variables if v is not None and str(v).strip()]
-    _require_api().validate_acs_variables_python(year, var_list, acs_type)
+    cache_dir_str = os.fspath(cache_dir) if cache_dir is not None else None
+    _require_api().validate_acs_variables_python(
+        year,
+        var_list,
+        acs_type,
+        base_url,
+        cache_policy,
+        cache_dir_str,
+        max_age_secs,
+        max_retries,
+    )
 
 
 def resolve_geoids(
@@ -199,6 +232,8 @@ def resolve_geoids(
     min_overlap: Optional[float] = None,
     include_geometry: bool = False,
     keep_tiger_fields: bool = False,
+    max_concurrency: Optional[int] = None,
+    max_retries: Optional[int] = None,
 ) -> Union[list[str], pd.DataFrame, gpd.GeoDataFrame]:
     """Resolve a polygon directly to matching TIGER/Line GEOIDs (or a DataFrame/GeoDataFrame when include_geometry or keep_tiger_fields is True)."""
     polygon_str = _normalize_polygon(polygon)
@@ -210,6 +245,8 @@ def resolve_geoids(
         min_overlap,
         include_geometry,
         keep_tiger_fields,
+        max_concurrency,
+        max_retries,
     )
     if not include_geometry and not keep_tiger_fields:
         return list(result)

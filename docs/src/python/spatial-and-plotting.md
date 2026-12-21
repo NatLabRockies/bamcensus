@@ -46,6 +46,8 @@ tracts_gdf = bamcensus.resolve_geoids(
     output_resolution="census_tract",
     include_geometry=True,
     keep_tiger_fields=True,
+    max_concurrency=8,  # optional concurrent TIGER/Line downloads
+    max_retries=3,      # optional transient HTTP retry limit
 )
 ```
 

@@ -159,17 +159,75 @@ class TestBamcensusPythonAdapter(unittest.TestCase):
             self.assertEqual(len(hits), 1)
             self.assertEqual(hits[0]["name"], "B01001_001E")
             mock_api.return_value.search_acs_variables_python.assert_called_once_with(
-                2023, "Sex by Age", "five_year", 10
+                2023, "Sex by Age", "five_year", 10, None, None, None, None, None
             )
 
             bamcensus.validate_acs_variables(2023, "NAME, B01001_001E", acs_type="acs5")
             mock_api.return_value.validate_acs_variables_python.assert_called_once_with(
-                2023, ["NAME", "B01001_001E"], "acs5"
+                2023, ["NAME", "B01001_001E"], "acs5", None, None, None, None, None
             )
 
-            bamcensus.validate_acs_variables(2023, ["NAME", "B01001_001E"])
+            bamcensus.validate_acs_variables(
+                2023,
+                ["NAME", "B01001_001E"],
+                cache_policy="refresh",
+                cache_dir=Path("/tmp/bamcensus-cache"),
+                max_age_secs=3600,
+                max_retries=2,
+            )
             mock_api.return_value.validate_acs_variables_python.assert_called_with(
-                2023, ["NAME", "B01001_001E"], "five_year"
+                2023,
+                ["NAME", "B01001_001E"],
+                "five_year",
+                None,
+                "refresh",
+                "/tmp/bamcensus-cache",
+                3600,
+                2,
+            )
+
+    def test_parity_options_forwarded_to_native_api(self):
+        poly = box(-105.0, 39.7, -104.9, 39.8)
+        with patch.object(bamcensus, "_require_api") as mock_api:
+            mock_api.return_value.run_wac_tiger_python.return_value = [
+                {"geoid": "08", "segment": "C000", "value": 1, "geometry": poly.wkt}
+            ]
+            bamcensus.run_wac_tiger(2020, geoids="08", strict=True, max_retries=5)
+            mock_api.return_value.run_wac_tiger_python.assert_called_once_with(
+                2020, geoids="08", strict=True, max_retries=5
+            )
+
+            mock_api.return_value.run_acs_tiger_python.return_value = [
+                {"geoid": "08", "name": "B01001_001E", "value": "10", "geometry": poly.wkt}
+            ]
+            bamcensus.run_acs_tiger(
+                2020,
+                geoids="08",
+                base_url="https://example.test/data",
+                max_retries=2,
+            )
+            mock_api.return_value.run_acs_tiger_python.assert_called_once_with(
+                2020, geoids="08", base_url="https://example.test/data", max_retries=2
+            )
+
+            mock_api.return_value.resolve_geoids_python.return_value = []
+            bamcensus.resolve_geoids(
+                2020,
+                poly,
+                "census_tract",
+                max_concurrency=4,
+                max_retries=1,
+            )
+            mock_api.return_value.resolve_geoids_python.assert_called_once_with(
+                2020,
+                poly.wkt,
+                "census_tract",
+                "intersects",
+                None,
+                False,
+                False,
+                4,
+                1,
             )
 
     def test_public_all_exports(self):

@@ -42,6 +42,8 @@ rac_gdf = bamcensus.run_rac_tiger(
 - `segment`: workforce segment (`"s000"`, `"sa01"`–`"sa03"`, `"se01"`–`"se03"`, `"si01"`–`"si03"`)
 - `job_type` / `jobtype`: `"jt00"`–`"jt05"`
 - `fallback_policy`: `"fail_always"` *(default)*, `"try_N_years_back"`, `"try_N_years_forward"`, or `"bidirectional_N_back_M_forward"`
+- `strict`: `True` to require SHA-256 checksum verification (`False` by default)
+- `max_retries`: maximum number of retries for transient HTTP/streaming failures (defaults to `3`)
 
 ---
 

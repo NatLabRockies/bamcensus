@@ -1,7 +1,8 @@
 use crate::error::tiger_err_to_py;
-use crate::py_args::{insert_tiger_attributes, parse_spatial_predicate};
+use crate::py_args::{
+    build_retry_client, insert_tiger_attributes, parse_nonzero_usize, parse_spatial_predicate,
+};
 use bamcensus_core::model::identifier::{GeoidType, HasGeoidString};
-use bamcensus_core::ops::http::RetryClient;
 use bamcensus_tiger::model::TigerResourceBuilder;
 use bamcensus_tiger::ops::geometry_io::parse_geometry_input;
 use bamcensus_tiger::ops::spatial_resolver;
@@ -14,7 +15,7 @@ use pyo3::{
 
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature = (year, polygon, output_resolution, spatial_predicate="intersects", min_overlap=None, include_geometry=false, keep_tiger_fields=false))]
+#[pyo3(signature = (year, polygon, output_resolution, spatial_predicate="intersects", min_overlap=None, include_geometry=false, keep_tiger_fields=false, max_concurrency=None, max_retries=None))]
 pub fn resolve_geoids_python<'a>(
     year: u64,
     polygon: &str,
@@ -23,6 +24,8 @@ pub fn resolve_geoids_python<'a>(
     min_overlap: Option<f64>,
     include_geometry: bool,
     keep_tiger_fields: bool,
+    max_concurrency: Option<usize>,
+    max_retries: Option<u32>,
     py: Python<'a>,
 ) -> PyResult<Bound<'a, PyList>> {
     let target_type: GeoidType = serde_json::from_str(output_resolution.trim())
@@ -38,6 +41,7 @@ pub fn resolve_geoids_python<'a>(
         })?;
     let predicate = parse_spatial_predicate(Some(spatial_predicate), min_overlap)
         .map_err(PyValueError::new_err)?;
+    let max_concurrency = parse_nonzero_usize(max_concurrency, "max_concurrency")?;
     let geometry = parse_geometry_input(polygon).map_err(tiger_err_to_py)?;
     let builder = TigerResourceBuilder::new(year).map_err(tiger_err_to_py)?;
 
@@ -48,17 +52,19 @@ pub fn resolve_geoids_python<'a>(
             PyRuntimeError::new_err(format!("failure creating async rust tokio runtime: {e}"))
         })?;
 
-    let client = RetryClient::default();
-    let mut resolved = runtime
-        .block_on(spatial_resolver::resolve_polygon_with_options(
-            &client,
-            &builder,
-            &geometry,
-            target_type,
-            predicate,
-            None,
-            keep_tiger_fields,
-        ))
+    let client = build_retry_client(max_retries);
+    let mut resolved = py
+        .detach(|| {
+            runtime.block_on(spatial_resolver::resolve_polygon_with_options(
+                &client,
+                &builder,
+                &geometry,
+                target_type,
+                predicate,
+                max_concurrency,
+                keep_tiger_fields,
+            ))
+        })
         .map_err(tiger_err_to_py)?;
 
     if include_geometry || keep_tiger_fields {

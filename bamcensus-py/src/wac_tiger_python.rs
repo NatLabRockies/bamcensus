@@ -1,13 +1,14 @@
 use crate::error::{bamcensus_err_to_py, lehd_err_to_py};
 use crate::py_args::{
     get_comma_separated, get_opt_bool, get_opt_string, get_opt_string_deserializable,
-    get_output_resolution, get_region_filter, insert_tiger_attributes,
+    get_output_resolution, get_region_filter, get_retry_client, insert_tiger_attributes,
 };
 use bamcensus::app::lodes_tiger;
 use bamcensus::model::od_join::OdJoin;
 use bamcensus_core::model::identifier::HasGeoidString;
-use bamcensus_core::ops::http::RetryClient;
-use bamcensus_lehd::model::{FallbackPolicy, LodesDataset, OdJobSegment, WacSegment};
+use bamcensus_lehd::model::{
+    ChecksumPolicy, FallbackPolicy, LodesDataset, OdJobSegment, WacSegment,
+};
 use geozero::ToWkt;
 use itertools::Itertools;
 use pyo3::types::PyDict;
@@ -45,24 +46,29 @@ pub fn run_wac_tiger_python<'a>(
         None => FallbackPolicy::FailAlways,
     };
     let keep_tiger_fields = get_opt_bool("keep_tiger_fields", kwds)?.unwrap_or(false);
+    let strict = get_opt_bool("strict", kwds)?.unwrap_or(false);
 
-    let client = RetryClient::default();
-    let future = lodes_tiger::run_region_with_options(
-        &client,
-        &region,
-        &wildcard,
-        &wac_segments,
-        &dataset,
-        fallback_policy,
-        keep_tiger_fields,
-    );
+    let client = get_retry_client(kwds)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|e| {
             PyRuntimeError::new_err(format!("failure creating async rust tokio runtime: {e}"))
         })?;
-    let result = runtime.block_on(future).map_err(bamcensus_err_to_py)?;
+    let result = py
+        .detach(|| {
+            runtime.block_on(lodes_tiger::run_region_with_checksum_policy(
+                &client,
+                &region,
+                &wildcard,
+                &wac_segments,
+                &dataset,
+                fallback_policy,
+                keep_tiger_fields,
+                ChecksumPolicy::from_strict(strict),
+            ))
+        })
+        .map_err(bamcensus_err_to_py)?;
 
     if !result.tiger_errors.is_empty() {
         let msg = result.tiger_errors.iter().join(",");
@@ -129,24 +135,29 @@ pub fn run_rac_tiger_python<'a>(
         None => FallbackPolicy::FailAlways,
     };
     let keep_tiger_fields = get_opt_bool("keep_tiger_fields", kwds)?.unwrap_or(false);
+    let strict = get_opt_bool("strict", kwds)?.unwrap_or(false);
 
-    let client = RetryClient::default();
-    let future = lodes_tiger::run_region_with_options(
-        &client,
-        &region,
-        &wildcard,
-        &rac_segments,
-        &dataset,
-        fallback_policy,
-        keep_tiger_fields,
-    );
+    let client = get_retry_client(kwds)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|e| {
             PyRuntimeError::new_err(format!("failure creating async rust tokio runtime: {e}"))
         })?;
-    let result = runtime.block_on(future).map_err(bamcensus_err_to_py)?;
+    let result = py
+        .detach(|| {
+            runtime.block_on(lodes_tiger::run_region_with_checksum_policy(
+                &client,
+                &region,
+                &wildcard,
+                &rac_segments,
+                &dataset,
+                fallback_policy,
+                keep_tiger_fields,
+                ChecksumPolicy::from_strict(strict),
+            ))
+        })
+        .map_err(bamcensus_err_to_py)?;
 
     if !result.tiger_errors.is_empty() {
         let msg = result.tiger_errors.iter().join(",");
@@ -215,25 +226,30 @@ pub fn run_od_tiger_python<'a>(
         None => FallbackPolicy::FailAlways,
     };
     let keep_tiger_fields = get_opt_bool("keep_tiger_fields", kwds)?.unwrap_or(false);
+    let strict = get_opt_bool("strict", kwds)?.unwrap_or(false);
 
-    let client = RetryClient::default();
-    let future = lodes_tiger::run_od_region_with_options(
-        &client,
-        &region,
-        &wildcard,
-        &od_segments,
-        &dataset,
-        od_join,
-        fallback_policy,
-        keep_tiger_fields,
-    );
+    let client = get_retry_client(kwds)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|e| {
             PyRuntimeError::new_err(format!("failure creating async rust tokio runtime: {e}"))
         })?;
-    let result = runtime.block_on(future).map_err(bamcensus_err_to_py)?;
+    let result = py
+        .detach(|| {
+            runtime.block_on(lodes_tiger::run_od_region_with_checksum_policy(
+                &client,
+                &region,
+                &wildcard,
+                &od_segments,
+                &dataset,
+                od_join,
+                fallback_policy,
+                keep_tiger_fields,
+                ChecksumPolicy::from_strict(strict),
+            ))
+        })
+        .map_err(bamcensus_err_to_py)?;
 
     if !result.tiger_errors.is_empty() {
         let msg = result.tiger_errors.iter().join(",");
