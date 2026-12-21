@@ -45,7 +45,7 @@ bamcensus lehd lodes rac \
 - `--jobtype`: Job type (`jt00`–`jt05`; default: `jt00`).
 - `--fallback`: Fallback policy on 404 (`fail_always`, `try_N_years_back`, `try_N_years_forward`, `bidirectional_N_back_M_forward`; default: `fail_always`).
 - `--strict`: Require SHA-256 checksum verification against `.csv.sha256sum` (fails on 404 or `lodes7`/earlier). Without `--strict`, checksums are verified when present and skipped on 404.
-- `--output-file`, `--output-format`, `--keep-tiger-fields`: Same as `bamcensus acs`.
+- `--output-file`, `--output-format`, `--keep-tiger-fields`: Same as `bamcensus acs download`.
 
 ---
 
