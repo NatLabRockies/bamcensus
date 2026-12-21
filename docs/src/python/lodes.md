@@ -55,7 +55,7 @@ od_gdf = bamcensus.run_od_tiger(
     geoids="08031,08059",
     output_resolution="census_tract",
     od_segments="S000",
-    part="main",        # "main" (in-state) or "aux" (out-of-state home, in-state work)
+    od_part="main",     # (alias: part) "main" (in-state) or "aux" (out-of-state home, in-state work)
     join="both",        # "destination" (default), "origin", or "both"
 )
 ```
@@ -63,4 +63,5 @@ od_gdf = bamcensus.run_od_tiger(
 - When `join="destination"`, returns a `GeoDataFrame` with `destination_geometry`.
 - When `join="origin"`, returns a `GeoDataFrame` with `origin_geometry`.
 - When `join="both"`, returns a `GeoDataFrame` with both `origin_geometry` and `destination_geometry` (with `destination_geometry` set as the active geometry column).
-- The same `part="aux"` workplace-state scoping rules described in the [CLI LODES guide](../cli/lodes.md#origin-destination-od--aux-scoping) apply here.
+- When no rows match, returns an empty `pandas.DataFrame`.
+- The same `od_part="aux"` workplace-state scoping rules described in the [CLI LODES guide](../cli/lodes.md#origin-destination-od--aux-scoping) apply here.

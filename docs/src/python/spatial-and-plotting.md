@@ -39,6 +39,14 @@ geoids = bamcensus.resolve_geoids(
     spatial_predicate="centroid_within",
 )
 
+# Returns pandas.DataFrame with TIGER attributes when keep_tiger_fields=True and include_geometry=False
+tracts_df = bamcensus.resolve_geoids(
+    year=2020,
+    polygon=study_area,
+    output_resolution="census_tract",
+    keep_tiger_fields=True,
+)
+
 # Returns GeoDataFrame with TIGER attributes when include_geometry=True
 tracts_gdf = bamcensus.resolve_geoids(
     year=2020,

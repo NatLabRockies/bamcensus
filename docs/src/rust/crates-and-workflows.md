@@ -15,17 +15,18 @@
 
 ## Running ACS & LODES Polygon Workflows
 
-Both `bamcensus::app::acs_tiger::run_region` and `bamcensus::app::lodes_tiger::run_region` accept `RegionFilter::Geoids` or `RegionFilter::Geometry`:
+Both `bamcensus::app::acs_tiger::run_region` and `bamcensus::app::lodes_tiger::run_region` (as well as `lodes_tiger::run_od_region` for OD flows) accept `RegionFilter::Geoids` or `RegionFilter::Geometry`:
 
 ```rust,no_run
 use bamcensus::app::{acs_tiger, lodes_tiger};
+use bamcensus::BamcensusError;
 use bamcensus_acs::model::AcsType;
 use bamcensus_core::model::identifier::GeoidType;
 use bamcensus_core::model::spatial::{RegionFilter, SpatialPredicate};
 use bamcensus_lehd::model::{FallbackPolicy, LodesDataset, WacSegment};
 use geo::{polygon, Geometry};
 
-async fn example() -> Result<(), String> {
+async fn example() -> Result<(), BamcensusError> {
     let poly = polygon![
         (x: -104.99, y: 39.74), (x: -104.98, y: 39.74),
         (x: -104.98, y: 39.75), (x: -104.99, y: 39.75),
@@ -60,6 +61,14 @@ async fn example() -> Result<(), String> {
 }
 ```
 
+For LODES checksum enforcement, use `lodes_tiger::run_region_with_checksum_policy` or `lodes_tiger::run_od_region_with_checksum_policy` with `ChecksumPolicy::from_strict(true)`.
+
+---
+
+## Error Handling (`thiserror` Hierarchy)
+
+Every crate exposes a strongly-typed `thiserror` error enum (`CoreError`, `GeoidError`, `SpatialError`, `AcsError`, `LehdError`, `TigerError`) that rolls up into `bamcensus::BamcensusError`. Fallible workflow functions return `Result<_, BamcensusError>`, allowing callers to match on specific domain failures or propagate with `?`.
+
 ---
 
 ## Customizing HTTP Retries (`RetryClient`)
@@ -68,10 +77,11 @@ The default `run`, `run_batch`, and `run_region` functions use `RetryClient::def
 
 ```rust,no_run
 use bamcensus::app::acs_tiger::{self, AcsRegionQueryParams};
+use bamcensus::BamcensusError;
 use bamcensus_core::ops::http::RetryClient;
 use std::time::Duration;
 
-async fn example(params: &AcsRegionQueryParams) -> Result<(), String> {
+async fn example(params: &AcsRegionQueryParams) -> Result<(), BamcensusError> {
     let client = RetryClient::builder()
         .with_retry_bounds(Duration::from_millis(500), Duration::from_secs(30))
         .with_max_retries(5)

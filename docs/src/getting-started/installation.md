@@ -18,17 +18,24 @@ This builds the unified `bamcensus` binary as well as the standalone `acs_tiger_
 
 ## 2. Python (`bamcensus-py`)
 
-Requires Python `>=3.10,<3.14` and a Rust toolchain. Inside your virtual or Conda environment, from the `bamcensus-py` directory:
+Requires Python `>=3.10,<3.14`. Core functionality (`search_acs_variables`, `validate_acs_variables`, and list-mode `resolve_geoids`) has no required Python dependencies; install the `[geo]` extra for `geopandas.GeoDataFrame` support, or `[plot]` for `matplotlib` and `contextily`:
 
 ```sh
-pip install maturin geopandas pandas shapely
-maturin develop --release
+# Minimal core install
+pip install bamcensus
+
+# Full GeoDataFrame support (geopandas, pandas, shapely)
+pip install "bamcensus[geo]"
+
+# Include plotting dependencies (matplotlib, contextily)
+pip install "bamcensus[plot]"
 ```
 
-To also install plotting dependencies (`matplotlib`, `contextily`):
+To build from source (requires a Rust toolchain and `maturin`), from the `bamcensus-py` directory inside your virtual or Conda environment:
 
 ```sh
-pip install ".[plot]"
+pip install maturin ".[geo]"
+maturin develop --release
 ```
 
 Verify the installation:
@@ -46,10 +53,10 @@ Add `bamcensus` (and any needed sub-crates such as `bamcensus-core`, `bamcensus-
 
 ```toml
 [dependencies]
-bamcensus = "0.4"
-bamcensus-core = "0.4"
-bamcensus-acs = "0.4"
-bamcensus-lehd = "0.4"
+bamcensus = "0.5"
+bamcensus-core = "0.5"
+bamcensus-acs = "0.5"
+bamcensus-lehd = "0.5"
 tokio = { version = "1", features = ["full"] }
 ```
 
@@ -71,12 +78,14 @@ LODES and TIGER/Line downloads do **not** require an API token.
 
 ---
 
-## 5. TIGER/Line Local Cache
+## 5. Local Cache (TIGER/Line & ACS Metadata)
 
-Downloaded TIGER/Line `.zip` shapefiles are cached locally so subsequent runs reuse previously downloaded geometry files without hitting Census servers again.
+Downloaded TIGER/Line `.zip` shapefiles and ACS `variables.json` variable indexes are cached locally so subsequent runs reuse previously fetched files without hitting Census servers again.
 
-- **Default cache location:** `~/.cache/bamcensus/tiger/`
-- **Custom location:** Set `BAMCENSUS_CACHE_DIR` to override the base cache directory (TIGER files are stored under `$BAMCENSUS_CACHE_DIR/tiger/`).
+- **Default cache locations:**
+  - TIGER/Line shapefiles: `~/.cache/bamcensus/tiger/`
+  - ACS `variables.json` index: `~/.cache/bamcensus/acs/`
+- **Custom location:** Set `BAMCENSUS_CACHE_DIR` to override the base cache directory (files are stored under `$BAMCENSUS_CACHE_DIR/tiger/` and `$BAMCENSUS_CACHE_DIR/acs/`).
 
 ```sh
 export BAMCENSUS_CACHE_DIR="/path/to/large/disk/bamcensus-cache"
