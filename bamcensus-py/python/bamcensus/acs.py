@@ -1,10 +1,13 @@
+from __future__ import annotations
+
 from collections.abc import Iterable
 import os
-from typing import Any, Optional, Union
-
-import geopandas as gpd
+from typing import TYPE_CHECKING, Any, Optional, Union
 
 from . import _internal
+
+if TYPE_CHECKING:
+    import geopandas as gpd
 
 
 def run_acs_tiger(

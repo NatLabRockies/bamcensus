@@ -1,10 +1,12 @@
-from typing import Any, Optional, Union
+from __future__ import annotations
 
-import geopandas as gpd
-import pandas as pd
-from shapely import wkt
+from typing import TYPE_CHECKING, Any, Optional, Union
 
 from . import _internal
+
+if TYPE_CHECKING:
+    import geopandas as gpd
+    import pandas as pd
 
 
 def resolve_geoids(
@@ -48,11 +50,14 @@ def resolve_geoids(
     )
     if not include_geometry and not keep_tiger_fields:
         return list(result)
-    df = pd.DataFrame.from_records(result)
     if not include_geometry:
+        pd = _internal._require_pandas()
+        df = pd.DataFrame.from_records(result)
         if df.empty:
             return pd.DataFrame({"geoid": pd.Series(dtype="str")})
         return df
+    gpd, pd, _shapely, wkt = _internal._require_geo()
+    df = pd.DataFrame.from_records(result)
     if not df.empty:
         df["geometry"] = df.geometry.apply(wkt.loads)
     else:

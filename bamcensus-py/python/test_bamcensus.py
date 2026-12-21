@@ -2,15 +2,26 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-import geopandas as gpd
-import shapely
-from shapely.geometry import MultiPolygon, Polygon, box
+try:
+    import geopandas as gpd
+    import shapely
+    from shapely.geometry import MultiPolygon, Polygon, box
+
+    HAS_GEO = True
+except ImportError:
+    gpd = None
+    shapely = None
+    MultiPolygon = None
+    Polygon = None
+    box = None
+    HAS_GEO = False
 
 import bamcensus
 from bamcensus import _internal, _normalize_kwargs, _normalize_polygon
 
 
 class TestBamcensusPythonAdapter(unittest.TestCase):
+    @unittest.skipUnless(HAS_GEO, "requires bamcensus[geo]")
     def test_normalize_shapely_polygon_and_multipolygon(self):
         poly = box(-105.0, 39.7, -104.9, 39.8)
         wkt_str = _normalize_polygon(poly)
@@ -20,6 +31,7 @@ class TestBamcensusPythonAdapter(unittest.TestCase):
         mwkt_str = _normalize_polygon(mpoly)
         self.assertTrue(mwkt_str.startswith("MULTIPOLYGON"))
 
+    @unittest.skipUnless(HAS_GEO, "requires bamcensus[geo]")
     def test_normalize_geodataframe_reprojects_and_unions(self):
         poly1 = box(-105.0, 39.7, -104.95, 39.8)
         poly2 = box(-104.95, 39.7, -104.9, 39.8)
@@ -34,6 +46,7 @@ class TestBamcensusPythonAdapter(unittest.TestCase):
         self.assertAlmostEqual(miny, 39.7, places=4)
         self.assertAlmostEqual(maxy, 39.8, places=4)
 
+    @unittest.skipUnless(HAS_GEO, "requires bamcensus[geo]")
     def test_normalize_geojson_dict_and_feature_collection(self):
         poly = box(-105.0, 39.7, -104.9, 39.8)
         geom_dict = shapely.geometry.mapping(poly)
@@ -69,10 +82,21 @@ class TestBamcensusPythonAdapter(unittest.TestCase):
             _normalize_kwargs(
                 {
                     "geoids": "08031",
-                    "polygon": box(-105.0, 39.7, -104.9, 39.8),
+                    "polygon": "POLYGON ((-105 39.7, -104.9 39.7, -104.9 39.8, -105 39.8, -105 39.7))",
                 }
             )
 
+    def test_resolve_geoids_list_mode_without_geo_deps(self):
+        raw_wkt = "POLYGON ((-105 39.7, -104.9 39.7, -104.9 39.8, -105 39.8, -105 39.7))"
+        with patch.object(_internal, "_require_api") as mock_api:
+            mock_api.return_value.resolve_geoids_python.return_value = [
+                "08031000100",
+                "08031000200",
+            ]
+            ids = bamcensus.resolve_geoids(2020, raw_wkt, "census_tract")
+            self.assertEqual(ids, ["08031000100", "08031000200"])
+
+    @unittest.skipUnless(HAS_GEO, "requires bamcensus[geo]")
     def test_resolve_geoids_wrappers(self):
         poly = box(-105.0, 39.7, -104.9, 39.8)
         with patch.object(_internal, "_require_api") as mock_api:
@@ -94,6 +118,7 @@ class TestBamcensusPythonAdapter(unittest.TestCase):
             self.assertEqual(gdf.iloc[0]["geoid"], "08031000100")
             self.assertEqual(gdf.crs.to_epsg(), 4326)
 
+    @unittest.skipUnless(HAS_GEO, "requires bamcensus[geo]")
     def test_wac_wrapper_preserves_source_years(self):
         poly = box(-105.0, 39.7, -104.9, 39.8)
         with patch.object(_internal, "_require_api") as mock_api:
@@ -110,6 +135,7 @@ class TestBamcensusPythonAdapter(unittest.TestCase):
             self.assertEqual(result["source_year"].tolist(), [2016, 2020])
             self.assertEqual(result.crs.to_epsg(), 4326)
 
+    @unittest.skipUnless(HAS_GEO, "requires bamcensus[geo]")
     def test_rac_and_od_wrappers(self):
         poly = box(-105.0, 39.7, -104.9, 39.8)
         with patch.object(_internal, "_require_api") as mock_api:
@@ -186,6 +212,7 @@ class TestBamcensusPythonAdapter(unittest.TestCase):
                 2,
             )
 
+    @unittest.skipUnless(HAS_GEO, "requires bamcensus[geo]")
     def test_parity_options_forwarded_to_native_api(self):
         poly = box(-105.0, 39.7, -104.9, 39.8)
         with patch.object(_internal, "_require_api") as mock_api:

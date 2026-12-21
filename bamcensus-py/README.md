@@ -7,7 +7,14 @@ Python bindings for [`bamcensus`](https://github.com/NLR/bamcensus), built with 
 From the `bamcensus-py` directory (inside a Python virtual or Conda environment):
 
 ```sh
-pip install maturin geopandas pandas shapely
+# Minimal core install (ACS variable search/validation & list-mode resolve_geoids)
+pip install bamcensus
+
+# Full geospatial GeoDataFrame support (geopandas, pandas, shapely)
+pip install "bamcensus[geo]"
+
+# Local development build from bamcensus-py/
+uv venv .venv && uv pip install --python .venv/bin/python maturin ".[tests]"
 maturin develop --release
 ```
 

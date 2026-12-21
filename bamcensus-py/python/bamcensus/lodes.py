@@ -1,11 +1,13 @@
-from collections.abc import Iterable
-from typing import Any, Optional, Union
+from __future__ import annotations
 
-import geopandas as gpd
-import pandas as pd
-from shapely import wkt
+from collections.abc import Iterable
+from typing import TYPE_CHECKING, Any, Optional, Union
 
 from . import _internal
+
+if TYPE_CHECKING:
+    import geopandas as gpd
+    import pandas as pd
 
 
 def run_wac_tiger(
@@ -191,6 +193,7 @@ def run_od_tiger(
     }
     normalized = _internal._normalize_kwargs(all_kwds)
     data = _internal._require_api().run_od_tiger_python(year, **normalized)
+    gpd, pd, _shapely, wkt = _internal._require_geo()
     df = pd.DataFrame.from_records(data)
     if df.empty:
         return df
