@@ -10,9 +10,12 @@ if TYPE_CHECKING:
     import pandas as pd
 
 try:
-    import bamcensus_py as api
+    from . import bamcensus_py as api
 except ImportError:  # pragma: no cover - allows unit testing pure-Python helpers before building extension
-    api = None
+    try:
+        import bamcensus_py as api
+    except ImportError:
+        api = None
 
 
 def _require_pandas() -> Any:

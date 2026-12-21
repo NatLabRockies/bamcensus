@@ -30,5 +30,5 @@ Homepage = "https://github.com/NLR/bamcensus"
 [tool.maturin]
 python-source = "python"
 features = ["pyo3/extension-module"]
-module-name = "bamcensus_py"
+module-name = "bamcensus.bamcensus_py"
 manifest-path = "Cargo.toml"

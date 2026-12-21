@@ -17,18 +17,21 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
+          
       - name: Set up Python
         run: uv python install 3.12
+
       - name: Test minimal core (without geo extras)
         run: |
           uv run --no-project --python 3.12 --with pytest \
             env PYTHONPATH=bamcensus-py/python \
             pytest bamcensus-py/python/test_bamcensus.py -v
+
       - name: Build native extension and test with [tests] extras
         run: |
           uv venv bamcensus-py/.venv --python 3.12
           uv pip install --python bamcensus-py/.venv/bin/python "./bamcensus-py[tests]"
           uv run --python bamcensus-py/.venv/bin/python \
-            python -c "import bamcensus, bamcensus_py; print(bamcensus.__all__)"
+            python -c "import bamcensus; from bamcensus import bamcensus_py; print(bamcensus.__all__)"
           uv run --python bamcensus-py/.venv/bin/python \
             pytest bamcensus-py/python/test_bamcensus.py -v
