@@ -7,7 +7,7 @@ import shapely
 from shapely.geometry import MultiPolygon, Polygon, box
 
 import bamcensus
-from bamcensus import _normalize_kwargs, _normalize_polygon
+from bamcensus import _internal, _normalize_kwargs, _normalize_polygon
 
 
 class TestBamcensusPythonAdapter(unittest.TestCase):
@@ -75,7 +75,7 @@ class TestBamcensusPythonAdapter(unittest.TestCase):
 
     def test_resolve_geoids_wrappers(self):
         poly = box(-105.0, 39.7, -104.9, 39.8)
-        with patch.object(bamcensus, "_require_api") as mock_api:
+        with patch.object(_internal, "_require_api") as mock_api:
             mock_api.return_value.resolve_geoids_python.return_value = [
                 "08031000100",
                 "08031000200",
@@ -96,7 +96,7 @@ class TestBamcensusPythonAdapter(unittest.TestCase):
 
     def test_wac_wrapper_preserves_source_years(self):
         poly = box(-105.0, 39.7, -104.9, 39.8)
-        with patch.object(bamcensus, "_require_api") as mock_api:
+        with patch.object(_internal, "_require_api") as mock_api:
             mock_api.return_value.run_wac_tiger_python.return_value = [
                 {"geoid": "02001", "segment": "C000", "value": 10,
                  "geometry": poly.wkt, "source_year": 2016},
@@ -112,7 +112,7 @@ class TestBamcensusPythonAdapter(unittest.TestCase):
 
     def test_rac_and_od_wrappers(self):
         poly = box(-105.0, 39.7, -104.9, 39.8)
-        with patch.object(bamcensus, "_require_api") as mock_api:
+        with patch.object(_internal, "_require_api") as mock_api:
             mock_api.return_value.run_rac_tiger_python.return_value = [
                 {
                     "geoid": "08031",
@@ -145,7 +145,7 @@ class TestBamcensusPythonAdapter(unittest.TestCase):
             self.assertEqual(od_df["destination"].tolist(), ["08031"])
 
     def test_acs_variable_search_and_validation_wrappers(self):
-        with patch.object(bamcensus, "_require_api") as mock_api:
+        with patch.object(_internal, "_require_api") as mock_api:
             mock_api.return_value.search_acs_variables_python.return_value = [
                 {
                     "name": "B01001_001E",
@@ -188,7 +188,7 @@ class TestBamcensusPythonAdapter(unittest.TestCase):
 
     def test_parity_options_forwarded_to_native_api(self):
         poly = box(-105.0, 39.7, -104.9, 39.8)
-        with patch.object(bamcensus, "_require_api") as mock_api:
+        with patch.object(_internal, "_require_api") as mock_api:
             mock_api.return_value.run_wac_tiger_python.return_value = [
                 {"geoid": "08", "segment": "C000", "value": 1, "geometry": poly.wkt}
             ]
