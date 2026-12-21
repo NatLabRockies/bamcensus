@@ -218,11 +218,7 @@ impl AcsSearchArgs {
 
 impl AcsValidateArgs {
     pub async fn run(&self) -> Result<(), BamcensusError> {
-        let variables: Vec<String> = self
-            .variables
-            .split(',')
-            .map(String::from)
-            .collect();
+        let variables: Vec<String> = self.variables.split(',').map(String::from).collect();
         let client = RetryClient::default();
         let registry =
             variables_api::load_or_fetch_variables(&client, None, self.year, self.acs_type).await?;
