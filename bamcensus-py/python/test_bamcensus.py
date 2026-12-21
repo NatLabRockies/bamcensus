@@ -172,6 +172,20 @@ class TestBamcensusPythonAdapter(unittest.TestCase):
                 2023, ["NAME", "B01001_001E"], "five_year"
             )
 
+    def test_public_all_exports(self):
+        expected = {
+            "run_wac_tiger",
+            "run_rac_tiger",
+            "run_od_tiger",
+            "run_acs_tiger",
+            "search_acs_variables",
+            "validate_acs_variables",
+            "resolve_geoids",
+        }
+        self.assertEqual(set(bamcensus.__all__), expected)
+        for name in expected:
+            self.assertTrue(hasattr(bamcensus, name), f"missing export {name}")
+
 
 if __name__ == "__main__":
     unittest.main()

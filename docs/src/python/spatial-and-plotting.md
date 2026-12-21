@@ -60,11 +60,11 @@ import matplotlib.pyplot as plt
 import contextily as ctx
 
 # Filter to a single variable/segment before plotting choropleths
-pop_gdf = gdf[gdf["acs_field"] == "B01001_001E"].copy()
-pop_gdf["acs_value"] = pop_gdf["acs_value"].astype(float)
+pop_gdf = gdf[gdf["name"] == "B01001_001E"].copy()
+pop_gdf["value"] = pop_gdf["value"].astype(float)
 
 ax = pop_gdf.to_crs(epsg=3857).plot(
-    column="acs_value",
+    column="value",
     legend=True,
     alpha=0.7,
     edgecolor="black",

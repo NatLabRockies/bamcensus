@@ -80,7 +80,7 @@ pub fn run_wac_tiger_python<'a>(
             let dict = PyDict::new(py);
             let state = row.geoid.to_state().geoid_string();
             dict.set_item("source_year", result.selected_years.get(&state).copied())?;
-            dict.set_item("geoid", row.geoid.to_string())?;
+            dict.set_item("geoid", row.geoid.geoid_string())?;
             dict.set_item("segment", row.value.segment.to_string())?;
             dict.set_item("value", row.value.value)?;
             let wkt = row

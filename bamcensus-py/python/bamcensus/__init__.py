@@ -230,5 +230,7 @@ __all__ = (
     "run_rac_tiger",
     "run_od_tiger",
     "run_acs_tiger",
+    "search_acs_variables",
+    "validate_acs_variables",
     "resolve_geoids",
 )
