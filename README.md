@@ -7,9 +7,17 @@
 # BAMCensus - The Behavior and Advanced Mobility Census Dataset Aggregator
 A high-performance toolkit written in Rust for downloading, aggregating, and spatially joining large-scale US Census datasets.
 
-`bamcensus` addresses scaling limitations found in existing tools, such as R's [tidycensus](https://walker-data.com/tidycensus/), by providing concurrent batch downloads, hierarchical GEOID aggregation, and geometry joins between US Census tabular datasets (ACS and LEHD/LODES) and their corresponding geometries hosted on the Census TIGER/Line servers.
+`bamcensus` addresses scaling limitations found in existing tools, such as R's [tidycensus](https://walker-data.com/tidycensus/), by providing concurrent batch downloads, hierarchical GEOID aggregation, and geometry joins between US Census tabular datasets (ACS and LEHD/LODES) and their corresponding geometries hosted on the Census TIGER/Line servers. 
 
-Its primary motivation stems from the need for a high-performance solution to combine spatial Census datasets with graph traversals within the context of mobility analysis tooling being developed at NLR's Behavior and Advanced Mobility (BAM) group. Its key features include:
+## Alternatives
+
+While `bamcensus` aims one day to be a feature-complete alternative to existing tools, at present, users are urged to consider:
+  - `R`: [tidycensus](https://walker-data.com/tidycensus/)
+  - `Python`: [pytidycensus](https://mmann1123.github.io/pytidycensus/index.html)
+
+## Motivation
+
+The primary motivation for `bamcensus` stems from the need for a continental-scale solution that combines spatial Census datasets with graph traversals within the context of mobility analysis tooling being developed at NLR's Behavior and Advanced Mobility (BAM) group. Its key features include:
 
 - **Extensible Algebraic Data Types (ADTs)** for representing Census, ACS, LEHD/LODES, FIPS, and TIGER/Line taxonomies.
 - **Automated TIGER/Line Geometry Joins** with geometries typed via `geo-types` and exported as CSV (WKT), wide-format GeoJSON, wide-format Shapefile, or `geopandas.GeoDataFrame`, with optional retention of all TIGER/Line DBF attributes.
