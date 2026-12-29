@@ -1,6 +1,9 @@
 /// newtype structs to represent the sub-components of a GEOID.
 use super::{
-    geoid_type::GeoidType, has_geoid_string::HasGeoidString, has_geoid_type::HasGeoidType,
+    geo_identifier_type::GeoIdentifierType, geoid_type::GeoidType,
+    has_geo_identifier_string::HasGeoIdentifierString,
+    has_geo_identifier_type::HasGeoIdentifierType, has_geoid_string::HasGeoidString,
+    has_geoid_type::HasGeoidType,
 };
 use serde::{Deserialize, Serialize};
 
@@ -47,6 +50,18 @@ pub struct StateLegislativeDistrictLowerChamber(pub u64);
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct ZipCodeTabulationArea(pub u64);
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct UrbanArea(pub u64);
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct Cbsa(pub u64);
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct Csa(pub u64);
 
 impl HasGeoidType for State {
     fn geoid_type(&self) -> GeoidType {
@@ -139,5 +154,71 @@ impl HasGeoidString for StateLegislativeDistrictLowerChamber {
 impl HasGeoidString for ZipCodeTabulationArea {
     fn geoid_string(&self) -> String {
         format!("{:05}", self.0)
+    }
+}
+
+impl HasGeoidString for UrbanArea {
+    fn geoid_string(&self) -> String {
+        format!("{:05}", self.0)
+    }
+}
+
+impl HasGeoidString for Cbsa {
+    fn geoid_string(&self) -> String {
+        format!("{:05}", self.0)
+    }
+}
+
+impl HasGeoidString for Csa {
+    fn geoid_string(&self) -> String {
+        format!("{:03}", self.0)
+    }
+}
+
+impl HasGeoIdentifierString for ZipCodeTabulationArea {
+    fn geo_identifier_string(&self) -> String {
+        self.geoid_string()
+    }
+}
+
+impl HasGeoIdentifierString for UrbanArea {
+    fn geo_identifier_string(&self) -> String {
+        self.geoid_string()
+    }
+}
+
+impl HasGeoIdentifierString for Cbsa {
+    fn geo_identifier_string(&self) -> String {
+        self.geoid_string()
+    }
+}
+
+impl HasGeoIdentifierString for Csa {
+    fn geo_identifier_string(&self) -> String {
+        self.geoid_string()
+    }
+}
+
+impl HasGeoIdentifierType for ZipCodeTabulationArea {
+    fn geo_identifier_type(&self) -> GeoIdentifierType {
+        GeoIdentifierType::Zcta
+    }
+}
+
+impl HasGeoIdentifierType for UrbanArea {
+    fn geo_identifier_type(&self) -> GeoIdentifierType {
+        GeoIdentifierType::UrbanArea
+    }
+}
+
+impl HasGeoIdentifierType for Cbsa {
+    fn geo_identifier_type(&self) -> GeoIdentifierType {
+        GeoIdentifierType::Cbsa
+    }
+}
+
+impl HasGeoIdentifierType for Csa {
+    fn geo_identifier_type(&self) -> GeoIdentifierType {
+        GeoIdentifierType::Csa
     }
 }
