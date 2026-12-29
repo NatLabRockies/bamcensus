@@ -1,6 +1,6 @@
 use bamcensus::BamcensusError;
 use bamcensus_acs::AcsError;
-use bamcensus_core::{GeoIdentifierError, GeoidError, SpatialError};
+use bamcensus_core::{GeoIdentifierError, SpatialError};
 use bamcensus_lehd::LehdError;
 use bamcensus_tiger::TigerError;
 use pyo3::exceptions::{PyConnectionError, PyIOError, PyRuntimeError, PyValueError};
