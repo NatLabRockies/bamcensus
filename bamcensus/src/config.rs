@@ -580,8 +580,7 @@ mod tests {
 
         let csa_cfg: AcsTigerConfig = serde_json::from_str(r#"{"acs_resolution":"csa"}"#).unwrap();
         assert_eq!(csa_cfg.acs_resolution, GeoIdentifierType::Csa);
-        let csa_region =
-            RegionFilter::GeoIdentifiers(vec!["csa=216".parse().unwrap()]);
+        let csa_region = RegionFilter::GeoIdentifiers(vec!["csa=216".parse().unwrap()]);
         let csa_params = csa_cfg.to_region_query_params(csa_region);
         let RegionFilter::GeoIdentifiers(ids) = csa_params.region else {
             panic!("expected GeoIdentifiers");

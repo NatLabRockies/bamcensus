@@ -142,9 +142,7 @@ fn resolves_cached_archives_offline_for_both_vintages() {
                 )
                 .await
                 .unwrap();
-                assert!(within
-                    .parent_geoids
-                    .contains(&"08031".parse().unwrap()));
+                assert!(within.parent_geoids.contains(&"08031".parse().unwrap()));
                 assert_eq!(
                     within
                         .matched_geometries
@@ -237,9 +235,7 @@ fn resolves_cached_archives_offline_for_both_vintages() {
             )
             .await
             .unwrap();
-            assert!(result
-                .parent_geoids
-                .contains(&"06001".parse().unwrap()));
+            assert!(result.parent_geoids.contains(&"06001".parse().unwrap()));
             assert_eq!(
                 result
                     .matched_geometries
@@ -343,9 +339,7 @@ fn resolves_a_real_state_archive() {
             .await
             .unwrap();
             assert!(!tracts.matched_geometries.is_empty());
-            assert!(tracts
-                .parent_geoids
-                .contains(&"08031".parse().unwrap()));
+            assert!(tracts.parent_geoids.contains(&"08031".parse().unwrap()));
             let matched_geoid = &tracts.matched_geometries[0].0;
             let direct = tiger_api::run(&offline_client, &builder, &[matched_geoid])
                 .await

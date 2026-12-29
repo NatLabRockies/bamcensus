@@ -432,10 +432,7 @@ async fn rac_and_od_reject_non_lodes8_and_download_and_aggregate_lodes8() {
     assert_eq!(od_res.selected_years["08"], 2020);
     assert_eq!(od_res.rows.len(), 1);
     assert_eq!(od_res.rows[0].origin, "08059".parse().unwrap());
-    assert_eq!(
-        od_res.rows[0].destination,
-        "08031".parse().unwrap()
-    );
+    assert_eq!(od_res.rows[0].destination, "08031".parse().unwrap());
     assert_eq!(od_res.rows[0].values[0].value, 12.0);
     server.abort();
 }
