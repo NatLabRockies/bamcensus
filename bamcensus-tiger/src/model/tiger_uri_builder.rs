@@ -140,7 +140,9 @@ impl TigerResourceBuilder {
                         TigerResourceBuilder::Tiger2020Format { year },
                         GeoIdentifierType::UrbanArea,
                     ) => {
-                        if *year >= 2022 {
+                        if *year >= 2024 {
+                            format!("UAC20/tl_{year}_us_uac20.zip")
+                        } else if *year >= 2022 {
                             format!("UAC/tl_{year}_us_uac20.zip")
                         } else {
                             format!("UAC/tl_{year}_us_uac10.zip")
@@ -346,5 +348,32 @@ impl TigerResourceBuilder {
     fn base_url(&self) -> String {
         let year = self.get_year();
         format!("{}/TIGER{}", TigerResourceBuilder::TIGER_BASE_URL, year)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bamcensus_core::model::identifier::fips;
+
+    #[test]
+    fn urban_area_resource_urls_match_tiger_directory_vintages() {
+        let ua = GeoIdentifier::UrbanArea(fips::UrbanArea(23527));
+        let cases = [
+            (2019, "TIGER2019/UAC/tl_2019_us_uac10.zip"),
+            (2021, "TIGER2021/UAC/tl_2021_us_uac10.zip"),
+            (2022, "TIGER2022/UAC/tl_2022_us_uac20.zip"),
+            (2023, "TIGER2023/UAC/tl_2023_us_uac20.zip"),
+            (2024, "TIGER2024/UAC20/tl_2024_us_uac20.zip"),
+        ];
+        for (year, suffix) in cases {
+            let builder = TigerResourceBuilder::new(year).unwrap();
+            let resource = builder.create_resource(&ua).unwrap();
+            assert_eq!(
+                resource.uri,
+                format!("{}/{suffix}", TigerResourceBuilder::TIGER_BASE_URL)
+            );
+            assert_eq!(resource.file_scope, None);
+        }
     }
 }
