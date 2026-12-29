@@ -160,7 +160,7 @@ pub fn bamcensus_err_to_py(err: BamcensusError) -> PyErr {
 mod tests {
     use bamcensus_core::GeoidError;
 
-use super::*;
+    use super::*;
 
     #[test]
     fn maps_typed_errors_to_expected_python_exception_classes() {
