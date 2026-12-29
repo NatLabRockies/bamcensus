@@ -264,10 +264,10 @@ impl AcsGeoidQuery {
             }
 
             // - NATIONAL NON-GEOID IDENTIFIERS -
-            (Some(GI::UrbanArea(_)), Some(GT::UrbanArea)) => Ok(AcsGeoidQuery::UrbanArea(None)),
-            (Some(GI::Cbsa(_)), Some(GT::Cbsa)) => Ok(AcsGeoidQuery::Cbsa(None)),
-            (Some(GI::Csa(_)), Some(GT::Csa)) => Ok(AcsGeoidQuery::Csa(None)),
-            (Some(GI::Zcta(_)), Some(GT::Zcta)) => Ok(AcsGeoidQuery::Zcta(None)),
+            (Some(GI::UrbanArea(ua)), Some(GT::UrbanArea)) => Ok(AcsGeoidQuery::UrbanArea(Some(ua))),
+            (Some(GI::Cbsa(cbsa)), Some(GT::Cbsa)) => Ok(AcsGeoidQuery::Cbsa(Some(cbsa))),
+            (Some(GI::Csa(csa)), Some(GT::Csa)) => Ok(AcsGeoidQuery::Csa(Some(csa))),
+            (Some(GI::Zcta(zcta)), Some(GT::Zcta)) => Ok(AcsGeoidQuery::Zcta(Some(zcta))),
             (Some(id), Some(wc)) => Err(AcsError::InvalidQuery(format!(
                 "cannot combine {id} with '{wc}' wildcard"
             ))),

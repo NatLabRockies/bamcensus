@@ -504,6 +504,18 @@ mod tests {
             "&for=metropolitan%20statistical%20area/micropolitan%20statistical%20area:19740"
         );
 
+        let exact_cbsa_with_res = AcsGeoidQuery::new(
+            Some(GeoIdentifier::Cbsa(fips::Cbsa(19740))),
+            Some(GeoIdentifierType::Cbsa),
+        )?;
+        assert_eq!(exact_cbsa_with_res, exact_cbsa);
+
+        let exact_ua_with_res = AcsGeoidQuery::new(
+            Some(GeoIdentifier::UrbanArea(fips::UrbanArea(23527))),
+            Some(GeoIdentifierType::UrbanArea),
+        )?;
+        assert_eq!(exact_ua_with_res.to_query_key(), "&for=urban%20area:23527");
+
         let csa_query = AcsGeoidQuery::new(None, Some(GeoIdentifierType::Csa))?;
         assert_eq!(
             csa_query.to_query_key(),
