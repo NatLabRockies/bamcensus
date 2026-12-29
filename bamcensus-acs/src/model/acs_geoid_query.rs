@@ -264,7 +264,9 @@ impl AcsGeoidQuery {
             }
 
             // - NATIONAL NON-GEOID IDENTIFIERS -
-            (Some(GI::UrbanArea(ua)), Some(GT::UrbanArea)) => Ok(AcsGeoidQuery::UrbanArea(Some(ua))),
+            (Some(GI::UrbanArea(ua)), Some(GT::UrbanArea)) => {
+                Ok(AcsGeoidQuery::UrbanArea(Some(ua)))
+            }
             (Some(GI::Cbsa(cbsa)), Some(GT::Cbsa)) => Ok(AcsGeoidQuery::Cbsa(Some(cbsa))),
             (Some(GI::Csa(csa)), Some(GT::Csa)) => Ok(AcsGeoidQuery::Csa(Some(csa))),
             (Some(GI::Zcta(zcta)), Some(GT::Zcta)) => Ok(AcsGeoidQuery::Zcta(Some(zcta))),

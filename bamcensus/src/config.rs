@@ -586,8 +586,7 @@ mod tests {
         let RegionFilter::GeoIdentifiers(ids) = csa_params.region else {
             panic!("expected GeoIdentifiers");
         };
-        let query =
-            AcsGeoidQuery::new(Some(ids[0].clone()), csa_params.output_resolution).unwrap();
+        let query = AcsGeoidQuery::new(Some(ids[0].clone()), csa_params.output_resolution).unwrap();
         assert_eq!(
             query.to_query_key(),
             "&for=combined%20statistical%20area:216"
