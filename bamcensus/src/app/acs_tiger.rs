@@ -359,7 +359,7 @@ mod tests {
         ids.iter()
             .map(|id| {
                 (
-                    GeoIdentifier::try_from(*id).unwrap(),
+                    id.parse().unwrap(),
                     Geometry::Polygon(polygon![(x: 0.0, y: 0.0), (x: 1.0, y: 0.0), (x: 0.0, y: 1.0), (x: 0.0, y: 0.0)]),
                 )
             })
@@ -427,11 +427,11 @@ mod tests {
         let value = |name: &str, value: &str| AcsValue::new(name.to_string(), value.into());
         let rows = vec![
             (
-                GeoIdentifier::try_from("08031000100").unwrap(),
+                "08031000100".parse().unwrap(),
                 vec![value("NAME", "selected"), value("B01001_001E", "10")],
             ),
             (
-                GeoIdentifier::try_from("08031000200").unwrap(),
+                "08031000200".parse().unwrap(),
                 vec![value("NAME", "excluded")],
             ),
         ];
@@ -441,7 +441,7 @@ mod tests {
         assert!(result
             .join_dataset
             .iter()
-            .all(|row| row.geoid == GeoIdentifier::try_from("08031000100").unwrap()));
+            .all(|row| row.geoid == "08031000100".parse::<GeoIdentifier>().unwrap()));
         assert_eq!(result.join_dataset[0].acs_value.value, "selected");
         assert_eq!(result.join_dataset[1].acs_value.value, "10");
         assert!(result.join_errors.is_empty());

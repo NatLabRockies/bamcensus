@@ -3,6 +3,7 @@ use crate::error::GeoidError;
 use itertools::Itertools;
 use serde::{Deserialize, Serialize};
 use std::fmt::Display;
+use std::str::FromStr;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
@@ -22,10 +23,10 @@ pub enum Geoid {
     Block(fips::State, fips::County, fips::CensusTract, fips::Block),
 }
 
-impl TryFrom<&str> for Geoid {
-    type Error = GeoidError;
+impl FromStr for Geoid {
+    type Err = GeoidError;
 
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value.len() {
             2 => GeoidType::State.geoid_from_str(value),
             5 => GeoidType::County.geoid_from_str(value),
@@ -46,7 +47,7 @@ impl TryFrom<String> for Geoid {
     type Error = GeoidError;
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
-        Self::try_from(value.as_str())
+        value.parse()
     }
 }
 

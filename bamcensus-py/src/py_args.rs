@@ -1,6 +1,6 @@
 use crate::error::{geo_identifier_err_to_py, spatial_err_to_py, tiger_err_to_py};
 use bamcensus_core::model::cache::{CacheConfig, CachePolicy};
-use bamcensus_core::model::identifier::{GeoIdentifier, GeoIdentifierType, GeoidType};
+use bamcensus_core::model::identifier::{GeoIdentifierType, GeoidType};
 use bamcensus_core::model::spatial::{RegionFilter, SpatialPredicate};
 use bamcensus_core::ops::cache::DiskCache;
 use bamcensus_core::ops::http::RetryClient;
@@ -345,7 +345,7 @@ pub fn get_region_filter(map: Option<&Bound<'_, PyDict>>) -> PyResult<RegionFilt
                         return res.identifier_from_str(s);
                     }
                 }
-                GeoIdentifier::try_from(s)
+                s.parse()
             })
             .collect::<Result<Vec<_>, _>>()
             .map_err(geo_identifier_err_to_py)?,

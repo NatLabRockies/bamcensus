@@ -144,7 +144,7 @@ fn resolves_cached_archives_offline_for_both_vintages() {
                 .unwrap();
                 assert!(within
                     .parent_geoids
-                    .contains(&GeoIdentifier::try_from("08031").unwrap()));
+                    .contains(&"08031".parse().unwrap()));
                 assert_eq!(
                     within
                         .matched_geometries
@@ -178,7 +178,7 @@ fn resolves_cached_archives_offline_for_both_vintages() {
                     intersects.matched_geometries.len(),
                     if year == 2020 { 2 } else { 1 }
                 );
-                let geoid = GeoIdentifier::try_from("08031000100").unwrap();
+                let geoid: GeoIdentifier = "08031000100".parse().unwrap();
                 let existing = tiger_api::run(&client, &builder, &[&geoid]).await.unwrap();
                 assert_eq!(existing.into_iter().next().unwrap().unwrap().len(), 1);
             }
@@ -239,7 +239,7 @@ fn resolves_cached_archives_offline_for_both_vintages() {
             .unwrap();
             assert!(result
                 .parent_geoids
-                .contains(&GeoIdentifier::try_from("06001").unwrap()));
+                .contains(&"06001".parse().unwrap()));
             assert_eq!(
                 result
                     .matched_geometries
@@ -345,7 +345,7 @@ fn resolves_a_real_state_archive() {
             assert!(!tracts.matched_geometries.is_empty());
             assert!(tracts
                 .parent_geoids
-                .contains(&GeoIdentifier::try_from("08031").unwrap()));
+                .contains(&"08031".parse().unwrap()));
             let matched_geoid = &tracts.matched_geometries[0].0;
             let direct = tiger_api::run(&offline_client, &builder, &[matched_geoid])
                 .await

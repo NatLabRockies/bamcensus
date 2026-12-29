@@ -463,7 +463,7 @@ mod tests {
             AcsTigerConfig::default(),
             serde_json::from_str::<AcsTigerConfig>("{}").unwrap(),
         ];
-        let state = GeoIdentifier::try_from("08").unwrap();
+        let state: GeoIdentifier = "08".parse().unwrap();
         for config in configs {
             for region in [
                 RegionFilter::GeoIdentifiers(vec![state.clone()]),
@@ -487,7 +487,7 @@ mod tests {
     fn acs_resolution_can_be_explicitly_set_to_block_group() {
         let config: AcsTigerConfig =
             serde_json::from_str(r#"{"acs_resolution":"block_group"}"#).unwrap();
-        let county = GeoIdentifier::try_from("08001").unwrap();
+        let county: GeoIdentifier = "08001".parse().unwrap();
         let params =
             config.to_region_query_params(RegionFilter::GeoIdentifiers(vec![county.clone()]));
         assert_eq!(
@@ -570,7 +570,7 @@ mod tests {
             api_token: Some("secret_token".to_string()),
             keep_tiger_fields: false,
         };
-        let region = RegionFilter::GeoIdentifiers(vec![GeoIdentifier::try_from("08").unwrap()]);
+        let region = RegionFilter::GeoIdentifiers(vec!["08".parse().unwrap()]);
         let params = cfg.to_region_query_params(region.clone());
         assert_eq!(params.year, 2023);
         assert_eq!(params.acs_type, AcsType::OneYear);
@@ -581,7 +581,7 @@ mod tests {
         let csa_cfg: AcsTigerConfig = serde_json::from_str(r#"{"acs_resolution":"csa"}"#).unwrap();
         assert_eq!(csa_cfg.acs_resolution, GeoIdentifierType::Csa);
         let csa_region =
-            RegionFilter::GeoIdentifiers(vec![GeoIdentifier::try_from("csa=216").unwrap()]);
+            RegionFilter::GeoIdentifiers(vec!["csa=216".parse().unwrap()]);
         let csa_params = csa_cfg.to_region_query_params(csa_region);
         let RegionFilter::GeoIdentifiers(ids) = csa_params.region else {
             panic!("expected GeoIdentifiers");

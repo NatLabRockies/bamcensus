@@ -182,7 +182,7 @@ mod tests {
         .unwrap();
         for value in [
             region,
-            RegionFilter::GeoIdentifiers(vec![GeoIdentifier::try_from("08").unwrap()]),
+            RegionFilter::GeoIdentifiers(vec!["08".parse().unwrap()]),
         ] {
             let json = serde_json::to_string(&value).unwrap();
             let decoded: RegionFilter = serde_json::from_str(&json).unwrap();

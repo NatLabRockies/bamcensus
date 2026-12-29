@@ -102,7 +102,7 @@ impl RegionCliArgs {
                             return res.identifier_from_str(s);
                         }
                     }
-                    GeoIdentifier::try_from(s)
+                    s.parse()
                 })
                 .collect::<Result<Vec<GeoIdentifier>, _>>()?;
             return Ok(RegionFilter::GeoIdentifiers(geoids));

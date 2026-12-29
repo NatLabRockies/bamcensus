@@ -417,12 +417,12 @@ mod tests {
         ]);
         let rows = vec![
             AcsTigerRow::new(
-                GeoIdentifier::try_from("county=01001").unwrap(),
+                "county=01001".parse().unwrap(),
                 AcsValue::new("B01003_001E".to_string(), serde_json::json!(59000)),
                 poly_county,
             ),
             AcsTigerRow::new(
-                GeoIdentifier::try_from("zcta=01001").unwrap(),
+                "zcta=01001".parse().unwrap(),
                 AcsValue::new("B01003_001E".to_string(), serde_json::json!(17000)),
                 poly_zcta,
             ),

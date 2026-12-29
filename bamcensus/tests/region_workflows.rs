@@ -2,9 +2,7 @@
 
 use bamcensus::app::{acs_tiger, lodes_tiger};
 use bamcensus_acs::model::AcsType;
-use bamcensus_core::model::identifier::{
-    GeoIdentifier, GeoIdentifierType, GeoidType, HasGeoIdentifierString,
-};
+use bamcensus_core::model::identifier::{GeoIdentifierType, GeoidType, HasGeoIdentifierString};
 use bamcensus_core::model::spatial::{RegionFilter, SpatialPredicate};
 use bamcensus_core::ops::http::{RetryClient, RetryConfig};
 use bamcensus_lehd::model::{FallbackPolicy, LodesDataset, WacSegment};
@@ -133,7 +131,7 @@ fn polygon_acs_joins_cached_geometries_and_filters_wildcard_results() {
             assert_eq!(spatial.join_dataset[0].acs_value.value, "selected");
             assert_eq!(spatial.join_dataset[1].acs_value.value, "10");
 
-            params.region = RegionFilter::GeoIdentifiers(vec![GeoIdentifier::try_from("08031000100").unwrap()]);
+            params.region = RegionFilter::GeoIdentifiers(vec!["08031000100".parse().unwrap()]);
             params.output_resolution = None;
             let error = acs_tiger::run_region_with_client(&disabled, &params).await.err().unwrap();
             assert!(error.to_string().contains("503"));

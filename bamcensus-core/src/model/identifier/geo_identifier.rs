@@ -36,15 +36,15 @@ impl TryFrom<GeoIdentifier> for Geoid {
     }
 }
 
-impl TryFrom<&str> for GeoIdentifier {
-    type Error = GeoIdentifierError;
+impl FromStr for GeoIdentifier {
+    type Err = GeoIdentifierError;
 
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         if let Some((prefix, raw_id)) = value.split_once('=') {
             let id_type = GeoIdentifierType::from_str(prefix)?;
             id_type.identifier_from_str(raw_id.trim())
         } else {
-            Ok(GeoIdentifier::Geoid(Geoid::try_from(value)?))
+            Ok(GeoIdentifier::Geoid(value.parse()?))
         }
     }
 }
@@ -53,15 +53,7 @@ impl TryFrom<String> for GeoIdentifier {
     type Error = GeoIdentifierError;
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
-        Self::try_from(value.as_str())
-    }
-}
-
-impl FromStr for GeoIdentifier {
-    type Err = GeoIdentifierError;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Self::try_from(s)
+        value.parse()
     }
 }
 
@@ -173,23 +165,23 @@ mod tests {
 
     #[test]
     fn prefixed_parsing_disambiguates_county_and_urban_area_lengths() {
-        let county = GeoIdentifier::try_from("08031").unwrap();
+        let county: GeoIdentifier = "08031".parse().unwrap();
         assert_eq!(county.geo_identifier_type(), GeoIdentifierType::County);
 
-        let prefixed_county = GeoIdentifier::try_from("county=08031").unwrap();
+        let prefixed_county: GeoIdentifier = "county=08031".parse().unwrap();
         assert_eq!(prefixed_county, county);
 
-        let ua = GeoIdentifier::try_from("urban_area=08031").unwrap();
+        let ua: GeoIdentifier = "urban_area=08031".parse().unwrap();
         assert_eq!(ua, GeoIdentifier::UrbanArea(fips::UrbanArea(8031)));
         assert_eq!(ua.geo_identifier_type(), GeoIdentifierType::UrbanArea);
 
-        let cbsa = GeoIdentifier::try_from("cbsa=19740").unwrap();
+        let cbsa: GeoIdentifier = "cbsa=19740".parse().unwrap();
         assert_eq!(cbsa, GeoIdentifier::Cbsa(fips::Cbsa(19740)));
 
-        let csa = GeoIdentifier::try_from("csa=216").unwrap();
+        let csa: GeoIdentifier = "csa=216".parse().unwrap();
         assert_eq!(csa, GeoIdentifier::Csa(fips::Csa(216)));
 
-        let zcta = GeoIdentifier::try_from("zcta=80202").unwrap();
+        let zcta: GeoIdentifier = "zcta=80202".parse().unwrap();
         assert_eq!(
             zcta,
             GeoIdentifier::Zcta(fips::ZipCodeTabulationArea(80202))

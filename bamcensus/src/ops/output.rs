@@ -750,8 +750,8 @@ mod tests {
     use geo::{polygon, MultiPolygon};
 
     fn sample_acs_rows() -> Vec<AcsTigerRow> {
-        let g1 = GeoIdentifier::try_from("08031").unwrap();
-        let g2 = GeoIdentifier::try_from("08059").unwrap();
+        let g1: GeoIdentifier = "08031".parse().unwrap();
+        let g2: GeoIdentifier = "08059".parse().unwrap();
         let poly1 = Geometry::Polygon(polygon![
             (x: -105.0, y: 39.0),
             (x: -104.0, y: 39.0),
@@ -911,8 +911,8 @@ mod tests {
         use bamcensus_lehd::model::{OdJobSegment, OdValue};
 
         let dir = tempfile::tempdir().unwrap();
-        let orig = Geoid::try_from("08059").unwrap();
-        let dest = Geoid::try_from("08031").unwrap();
+        let orig: Geoid = "08059".parse().unwrap();
+        let dest: Geoid = "08031".parse().unwrap();
         let poly = Geometry::Polygon(polygon![
             (x: -105.0, y: 39.0),
             (x: -104.0, y: 39.0),

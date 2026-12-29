@@ -7,8 +7,8 @@ use crate::ops::output::{write_lodes_od_output, write_lodes_output};
 use bamcensus_core::model::identifier::GeoidType;
 use bamcensus_core::ops::http::RetryClient;
 use bamcensus_lehd::model::{
-    ChecksumPolicy, FallbackPolicy, LodesDataset, LodesEdition, LodesJobType, OdJobSegment, OdPart,
-    WacSegment, WorkplaceSegment,
+    ChecksumPolicy, FallbackPolicy, LodesDataset, LodesEdition, LodesJobType, OdPart,
+    WorkplaceSegment,
 };
 use bamcensus_lehd::LehdError;
 use clap::{Args, Parser, Subcommand};
@@ -191,7 +191,7 @@ async fn run_wac(args: &LodesTigerWacApi) -> Result<(), BamcensusError> {
     let wac_segments = args
         .wac_segments
         .split(',')
-        .map(WacSegment::try_from)
+        .map(str::parse)
         .collect::<Result<Vec<_>, _>>()?;
 
     let client = RetryClient::default();
@@ -266,7 +266,7 @@ async fn run_rac(args: &LodesTigerRacApi) -> Result<(), BamcensusError> {
     let rac_segments = args
         .rac_segments
         .split(',')
-        .map(WacSegment::try_from)
+        .map(str::parse)
         .collect::<Result<Vec<_>, _>>()?;
 
     let client = RetryClient::default();
@@ -331,7 +331,7 @@ async fn run_od(args: &LodesTigerOdApi) -> Result<(), BamcensusError> {
     let od_segments = args
         .od_segments
         .split(',')
-        .map(OdJobSegment::try_from)
+        .map(str::parse)
         .collect::<Result<Vec<_>, _>>()?;
 
     let client = RetryClient::default();

@@ -79,7 +79,7 @@ pub struct LodesOdTigerResponse {
 /// use bamcensus_core::model::identifier::Geoid;
 /// use bamcensus_core::model::identifier::GeoidType;
 ///
-/// let geoids = vec![Geoid::try_from("08").unwrap()];
+/// let geoids = vec!["08".parse().unwrap()];
 /// let wildcard = Some(GeoidType::County);
 /// let wac_segments = vec![WacSegment::C000];
 /// let dataset = LodesDataset::WAC {
@@ -997,15 +997,16 @@ fn finish_feature_response(
         crate::ops::join::dataset_with_features(lodes_filtered, tiger_features_nested)?;
     let output_dataset = join_dataset
         .into_iter()
-        .flat_map(|(id, geometry, tiger_attributes, lodes_values)| {
-            let geoid = id
-                .into_geoid()
-                .expect("LODES features must use hierarchical Geoid");
-            lodes_values.into_iter().map(move |lodes_value| {
+        .map(|(id, geometry, tiger_attributes, lodes_values)| {
+            let geoid = Geoid::try_from(id)?;
+            Ok(lodes_values.into_iter().map(move |lodes_value| {
                 LodesWacTigerRow::new(geoid.clone(), lodes_value, geometry.clone())
                     .with_tiger_attributes(tiger_attributes.clone())
-            })
+            }))
         })
+        .collect::<Result<Vec<_>, BamcensusError>>()?
+        .into_iter()
+        .flatten()
         .collect_vec();
 
     let result = LodesTigerResponse {
@@ -1048,9 +1049,9 @@ mod tests {
     #[test]
     fn polygon_queries_deduplicate_states_and_report_unsupported_territories() {
         let geometries = vec![
-            (Geoid::try_from("08031000100").unwrap(), geometry()),
-            (Geoid::try_from("08059000100").unwrap(), geometry()),
-            (Geoid::try_from("72001000100").unwrap(), geometry()),
+            ("08031000100".parse().unwrap(), geometry()),
+            ("08059000100".parse().unwrap(), geometry()),
+            ("72001000100".parse().unwrap(), geometry()),
         ];
         let (queries, errors) = spatial_lodes_queries(&LodesDataset::default(), &geometries);
         assert_eq!(queries.len(), 1);
@@ -1063,9 +1064,9 @@ mod tests {
     fn polygon_filter_selects_whole_aggregated_geographies() {
         let value = |n| vec![WacValue::new(WacSegment::C000, n)];
         let rows = vec![
-            (Geoid::try_from("080310001001001").unwrap(), value(10.0)),
-            (Geoid::try_from("080310001001002").unwrap(), value(20.0)),
-            (Geoid::try_from("080310002001001").unwrap(), value(50.0)),
+            ("080310001001001".parse().unwrap(), value(10.0)),
+            ("080310001001002".parse().unwrap(), value(20.0)),
+            ("080310002001001".parse().unwrap(), value(50.0)),
         ];
         let aggregated = bamcensus_lehd::ops::lodes_agg::aggregate_lodes_wac(
             &rows,
@@ -1073,7 +1074,7 @@ mod tests {
             NumericAggregation::Sum,
         )
         .unwrap();
-        let geometries = vec![(Geoid::try_from("08031000100").unwrap(), geometry())];
+        let geometries = vec![("08031000100".parse().unwrap(), geometry())];
         let selected = crate::ops::join::filter_to_geometries(aggregated, &geometries);
         let selected_years = BTreeMap::from([("08".to_string(), 2019)]);
         let result =
@@ -1149,9 +1150,9 @@ mod tests {
         use bamcensus_lehd::model::OdValue;
         use bamcensus_tiger::model::{TigerAttributes, TigerFieldValue};
 
-        let denver = Geoid::try_from("08031").unwrap();
-        let jeffco = Geoid::try_from("08059").unwrap();
-        let adams = Geoid::try_from("08001").unwrap();
+        let denver: Geoid = "08031".parse().unwrap();
+        let jeffco: Geoid = "08059".parse().unwrap();
+        let adams: Geoid = "08001".parse().unwrap();
         let records = vec![
             OdRecord::new(
                 jeffco.clone(),

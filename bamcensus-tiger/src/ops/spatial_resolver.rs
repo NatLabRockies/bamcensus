@@ -416,9 +416,9 @@ mod tests {
 
     #[test]
     fn resource_scopes_follow_vintage_and_deduplicate() {
-        let counties = vec![
-            Geoid::try_from("08031").unwrap(),
-            Geoid::try_from("08059").unwrap(),
+        let counties: Vec<Geoid> = vec![
+            "08031".parse().unwrap(),
+            "08059".parse().unwrap(),
         ];
         let old = TigerResourceBuilder::new(2010).unwrap();
         let new = TigerResourceBuilder::new(2020).unwrap();
