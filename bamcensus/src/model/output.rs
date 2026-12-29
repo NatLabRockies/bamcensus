@@ -2,7 +2,7 @@ use crate::model::acs_tiger_row::AcsTigerRow;
 use crate::model::lodes_od_tiger_row::LodesOdTigerRow;
 use crate::model::lodes_wac_tiger_row::LodesWacTigerRow;
 use crate::model::od_join::OdJoin;
-use bamcensus_core::model::identifier::{Geoid, HasGeoidString};
+use bamcensus_core::model::identifier::{GeoIdentifier, HasGeoIdentifierString, HasGeoidString};
 use bamcensus_tiger::model::{TigerAttributes, TigerFieldValue};
 use clap::ValueEnum;
 use geo::{Geometry, GeometryCollection};
@@ -171,31 +171,31 @@ fn merge_tiger_attributes(
     }
 }
 
-/// Pivot long-format [`AcsTigerRow`]s into wide-format [`OutputFeature`]s (one feature per GEOID).
+/// Pivot long-format [`AcsTigerRow`]s into wide-format [`OutputFeature`]s (one feature per identifier).
 pub fn pivot_acs_rows(rows: Vec<AcsTigerRow>) -> Vec<OutputFeature> {
     let mut features: Vec<OutputFeature> = Vec::new();
-    let mut index_by_geoid: HashMap<String, usize> = HashMap::new();
+    let mut index_by_geoid: HashMap<GeoIdentifier, usize> = HashMap::new();
     let mut tiger_by_idx: Vec<Option<TigerAttributes>> = Vec::new();
 
     for row in rows {
-        let geoid = row.geoid.geoid_string();
         let tiger_attrs = row.tiger_attributes;
-        let idx = if let Some(&idx) = index_by_geoid.get(&geoid) {
+        let idx = if let Some(&idx) = index_by_geoid.get(&row.geoid) {
             if tiger_by_idx[idx].is_none() {
                 tiger_by_idx[idx] = tiger_attrs;
             }
             idx
         } else {
             let idx = features.len();
+            let geoid_str = row.geoid.geo_identifier_string();
             let mut properties = BTreeMap::new();
-            properties.insert("geoid".to_string(), OutputValue::String(geoid.clone()));
+            properties.insert("geoid".to_string(), OutputValue::String(geoid_str.clone()));
             features.push(OutputFeature {
-                geoid: geoid.clone(),
+                geoid: geoid_str,
                 geometry: row.geometry,
                 properties,
             });
             tiger_by_idx.push(tiger_attrs);
-            index_by_geoid.insert(geoid, idx);
+            index_by_geoid.insert(row.geoid, idx);
             idx
         };
 
@@ -382,11 +382,11 @@ pub fn pivot_lodes_od_rows(rows: Vec<LodesOdTigerRow>, od_join: OdJoin) -> Vec<O
 
 /// Build wide-format [`OutputFeature`]s from TIGER geometries and optional attributes.
 pub fn features_from_tiger(
-    rows: Vec<(Geoid, Geometry<f64>, Option<TigerAttributes>)>,
+    rows: Vec<(GeoIdentifier, Geometry<f64>, Option<TigerAttributes>)>,
 ) -> Vec<OutputFeature> {
     rows.into_iter()
         .map(|(geoid, geometry, attrs)| {
-            let geoid_str = geoid.geoid_string();
+            let geoid_str = geoid.geo_identifier_string();
             let mut properties = BTreeMap::new();
             properties.insert("geoid".to_string(), OutputValue::String(geoid_str.clone()));
             if let Some(attrs) = attrs {
@@ -399,4 +399,46 @@ pub fn features_from_tiger(
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bamcensus_acs::model::AcsValue;
+    use geo::polygon;
+
+    #[test]
+    fn pivot_acs_rows_keeps_colliding_bare_codes_separate_by_type() {
+        let poly_county = Geometry::Polygon(polygon![
+            (x: 0.0, y: 0.0), (x: 1.0, y: 0.0), (x: 0.0, y: 1.0), (x: 0.0, y: 0.0)
+        ]);
+        let poly_zcta = Geometry::Polygon(polygon![
+            (x: 10.0, y: 10.0), (x: 11.0, y: 10.0), (x: 10.0, y: 11.0), (x: 10.0, y: 10.0)
+        ]);
+        let rows = vec![
+            AcsTigerRow::new(
+                "county=01001".parse().unwrap(),
+                AcsValue::new("B01003_001E".to_string(), serde_json::json!(59000)),
+                poly_county,
+            ),
+            AcsTigerRow::new(
+                "zcta=01001".parse().unwrap(),
+                AcsValue::new("B01003_001E".to_string(), serde_json::json!(17000)),
+                poly_zcta,
+            ),
+        ];
+
+        let pivoted = pivot_acs_rows(rows);
+        assert_eq!(pivoted.len(), 2);
+        assert_eq!(pivoted[0].geoid, "01001");
+        assert_eq!(
+            pivoted[0].properties.get("B01003_001E"),
+            Some(&OutputValue::Integer(59000))
+        );
+        assert_eq!(pivoted[1].geoid, "01001");
+        assert_eq!(
+            pivoted[1].properties.get("B01003_001E"),
+            Some(&OutputValue::Integer(17000))
+        );
+    }
 }

@@ -57,7 +57,7 @@ mod tests {
 
     #[test]
     fn test_lodes_query_with_year_updates_uri() {
-        let geoid = Geoid::try_from("44").unwrap();
+        let geoid: Geoid = "44".parse().unwrap();
         let dataset = LodesDataset::WAC {
             edition: LodesEdition::Lodes8,
             job_type: LodesJobType::JT00,
@@ -84,7 +84,7 @@ mod tests {
     fn test_lodes_query_defers_availability_validation() {
         // Alaska 2019 is statically marked unavailable in validate_availability,
         // but constructing the query succeeds so fallback can try earlier years (e.g., 2016).
-        let ak = Geoid::try_from("02").unwrap();
+        let ak: Geoid = "02".parse().unwrap();
         let dataset = LodesDataset::WAC {
             edition: LodesEdition::Lodes8,
             job_type: LodesJobType::JT00,

@@ -50,10 +50,10 @@ pub enum WacSegment {
     CS02,
 }
 
-impl TryFrom<&str> for WacSegment {
-    type Error = crate::error::LehdError;
+impl std::str::FromStr for WacSegment {
+    type Err = crate::error::LehdError;
 
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value {
             "C000" => Ok(Self::C000),
             "CA01" => Ok(Self::CA01),

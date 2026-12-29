@@ -1,5 +1,5 @@
 use bamcensus_acs::model::AcsValue;
-use bamcensus_core::model::identifier::{Geoid, HasGeoidString};
+use bamcensus_core::model::identifier::{GeoIdentifier, HasGeoIdentifierString};
 use bamcensus_tiger::model::TigerAttributes;
 use geo::Geometry;
 use geozero::ToWkt;
@@ -8,7 +8,7 @@ use std::fmt::Display;
 
 #[derive(Deserialize, Serialize)]
 pub struct AcsTigerRow {
-    pub geoid: Geoid,
+    pub geoid: GeoIdentifier,
     pub acs_value: AcsValue,
     pub geometry: Geometry,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -16,7 +16,7 @@ pub struct AcsTigerRow {
 }
 
 impl AcsTigerRow {
-    pub fn new(geoid: Geoid, acs_value: AcsValue, geometry: Geometry) -> AcsTigerRow {
+    pub fn new(geoid: GeoIdentifier, acs_value: AcsValue, geometry: Geometry) -> AcsTigerRow {
         AcsTigerRow {
             geoid,
             acs_value,
@@ -37,7 +37,7 @@ impl Display for AcsTigerRow {
         write!(
             f,
             "{} - {} - {}",
-            self.geoid.geoid_string(),
+            self.geoid.geo_identifier_string(),
             self.acs_value,
             wkt
         )

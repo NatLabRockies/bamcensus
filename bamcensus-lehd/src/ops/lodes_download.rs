@@ -291,7 +291,7 @@ mod tests {
 
     #[test]
     fn validate_checksum_support_rejects_lodes7_in_strict_mode() {
-        let geoid = Geoid::try_from("44").unwrap();
+        let geoid: Geoid = "44".parse().unwrap();
         let lodes7 = LodesDataset::WAC {
             edition: LodesEdition::Lodes7,
             job_type: LodesJobType::JT00,

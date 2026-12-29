@@ -47,7 +47,7 @@ bamcensus acs download \
 | `--polygon` | One of `--geoids` or `--polygon` | Inline WKT/GeoJSON string or path to `.wkt`, `.geojson`, `.json`, or `.shp`. Requires `--output-resolution`. |
 | `--spatial-predicate` | No | `intersects` *(default)*, `centroid-within`, `within`, or `area-overlap[:fraction]`. |
 | `--min-overlap` | No | Overlap threshold in `(0, 1]` when `--spatial-predicate=area-overlap`. |
-| `--output-resolution` *(alias `--aggregation`)* | Required for `--polygon` | Target `GeoidType`: `state`, `county`, `county-subdivision`, `place`, `census-tract`, or `block-group`. *(ACS does not support `block`.)* |
+| `--output-resolution` *(alias `--aggregation`)* | Required for `--polygon` | Target `GeoIdentifierType`: `state`, `county`, `county-subdivision`, `place`, `census-tract`, `block-group`, `urban-area`, `cbsa`, `csa`, or `zcta`. *(ACS does not support `block`.)* |
 | `--year` | Yes | ACS and TIGER/Line vintage year. |
 | `--acs-query` | Yes | Comma-separated ACS variable names (e.g., `NAME,B01001_001E`). |
 | `--acs-type` | Yes | `one-year` or `five-year`. |

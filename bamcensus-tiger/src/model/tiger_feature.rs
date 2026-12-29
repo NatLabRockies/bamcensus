@@ -1,4 +1,4 @@
-use bamcensus_core::model::identifier::Geoid;
+use bamcensus_core::model::identifier::GeoIdentifier;
 use geo_types::Geometry;
 use geozero::ColumnValue;
 use serde::{Deserialize, Serialize};
@@ -55,10 +55,10 @@ impl From<&ColumnValue<'_>> for TigerFieldValue {
 /// Ordered map of TIGER/Line DBF attribute names to typed values.
 pub type TigerAttributes = BTreeMap<String, TigerFieldValue>;
 
-/// A TIGER/Line feature with its parsed GEOID, geometry, and optional DBF attributes.
+/// A TIGER/Line feature with its parsed geographic identifier, geometry, and optional DBF attributes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TigerFeature {
-    pub geoid: Geoid,
+    pub geoid: GeoIdentifier,
     pub geometry: Geometry<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attributes: Option<TigerAttributes>,

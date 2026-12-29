@@ -2,7 +2,7 @@ use super::region_args::RegionCliArgs;
 use crate::error::BamcensusError;
 use crate::model::output::OutputFormat;
 use crate::ops::output::write_tiger_output;
-use bamcensus_core::model::identifier::GeoidType;
+use bamcensus_core::model::identifier::GeoIdentifierType;
 use bamcensus_core::ops::http::RetryClient;
 use bamcensus_tiger::model::TigerResourceBuilder;
 use bamcensus_tiger::ops::geometry_io::parse_geometry_input;
@@ -17,9 +17,9 @@ pub struct TigerAppCli {
     /// polygonal query region (inline WKT/GeoJSON, or path to .wkt, .geojson, .json, or .shp file)
     #[arg(long)]
     pub polygon: String,
-    /// target geospatial resolution (state, county, county-subdivision, place, census-tract, block-group, block)
+    /// target geospatial resolution (state, county, county-subdivision, place, census-tract, block-group, block, urban-area, cbsa, csa, zcta)
     #[arg(short, long, alias = "aggregation")]
-    pub output_resolution: GeoidType,
+    pub output_resolution: GeoIdentifierType,
     /// TIGER/Line vintage year
     #[arg(long)]
     pub year: u64,

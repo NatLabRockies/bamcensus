@@ -1,5 +1,7 @@
 use crate::error::AcsError;
-use bamcensus_core::model::identifier::{fips, Geoid, GeoidType, HasGeoidString};
+use bamcensus_core::model::identifier::{
+    fips, GeoIdentifier, GeoIdentifierType, Geoid, HasGeoIdentifierString, HasGeoidString,
+};
 use serde::{Deserialize, Serialize};
 use std::rc::Rc;
 
@@ -7,7 +9,7 @@ use super::DeserializeGeoidFn;
 
 /// enumeration representing the scopes of various ACS queries.
 ///
-/// when running an ACS query at a given GEOID hierarchical level, there are a set
+/// when running an ACS query at a given geographic level, there are a set
 /// of required (aka, not `Option`al) components which can be coupled with `Option`al
 /// (wildcard) components to construct a query.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,6 +30,10 @@ pub enum AcsGeoidQuery {
         Option<fips::CensusTract>,
         Option<fips::BlockGroup>,
     ),
+    UrbanArea(Option<fips::UrbanArea>),
+    Cbsa(Option<fips::Cbsa>),
+    Csa(Option<fips::Csa>),
+    Zcta(Option<fips::ZipCodeTabulationArea>),
 }
 
 impl AcsGeoidQuery {
@@ -36,10 +42,10 @@ impl AcsGeoidQuery {
     /// when no wildcard is provided, the query is constructed for an exact location, which
     /// should return a single result.
     /// ```rust
-    /// use bamcensus_core::model::identifier::{fips, Geoid, GeoidType};
-    /// use bamcensus_acs::model::AcsGeoidQuery;;
+    /// use bamcensus_core::model::identifier::{fips, GeoIdentifier, Geoid};
+    /// use bamcensus_acs::model::AcsGeoidQuery;
     ///
-    /// let geoid = Geoid::County(fips::State(8), fips::County(1));
+    /// let geoid = GeoIdentifier::from(Geoid::County(fips::State(8), fips::County(1)));
     /// let query = AcsGeoidQuery::new(Some(geoid), None).unwrap();
     /// let key = query.to_query_key();
     /// assert_eq!(key, String::from("&for=county:001&in=state:08"));
@@ -48,11 +54,11 @@ impl AcsGeoidQuery {
     /// some combinations simply append a wildcard one level below the geoid, for example,
     /// tacking a county=* on top of state=08.
     /// ```rust
-    /// use bamcensus_core::model::identifier::{fips, Geoid, GeoidType};
-    /// use bamcensus_acs::model::AcsGeoidQuery;;
+    /// use bamcensus_core::model::identifier::{fips, GeoIdentifier, GeoIdentifierType, Geoid};
+    /// use bamcensus_acs::model::AcsGeoidQuery;
     ///
-    /// let geoid = Geoid::State(fips::State(8));
-    /// let wildcard = GeoidType::County;
+    /// let geoid = GeoIdentifier::from(Geoid::State(fips::State(8)));
+    /// let wildcard = GeoIdentifierType::County;
     /// let query = AcsGeoidQuery::new(Some(geoid), Some(wildcard)).unwrap();
     /// let key = query.to_query_key();
     /// assert_eq!(key, String::from("&for=county:*&in=state:08"));
@@ -62,11 +68,11 @@ impl AcsGeoidQuery {
     /// reported in the query, such as adding a wildcard to a tract query. in this case,
     /// the query simply drops the county wildcard, as it is implied.
     /// ```rust
-    /// use bamcensus_core::model::identifier::{fips, Geoid, GeoidType};
-    /// use bamcensus_acs::model::AcsGeoidQuery;;
+    /// use bamcensus_core::model::identifier::{fips, GeoIdentifier, GeoIdentifierType, Geoid};
+    /// use bamcensus_acs::model::AcsGeoidQuery;
     ///
-    /// let geoid = Geoid::CensusTract(fips::State(8), fips::County(1), fips::CensusTract(1));
-    /// let wildcard = GeoidType::County;
+    /// let geoid = GeoIdentifier::from(Geoid::CensusTract(fips::State(8), fips::County(1), fips::CensusTract(1)));
+    /// let wildcard = GeoIdentifierType::County;
     /// let query = AcsGeoidQuery::new(Some(geoid), Some(wildcard)).unwrap();
     /// let key = query.to_query_key();
     /// assert_eq!(key, String::from("&for=tract:000001&in=state:08"));
@@ -77,11 +83,12 @@ impl AcsGeoidQuery {
     /// URL query string for calls to the US Census ACS API "for" section, which set the
     /// spatial scope and granularity of the query result.
     pub fn new(
-        geoid: Option<Geoid>,
-        wildcard: Option<GeoidType>,
+        geoid: Option<GeoIdentifier>,
+        wildcard: Option<GeoIdentifierType>,
     ) -> Result<AcsGeoidQuery, AcsError> {
+        use GeoIdentifier as GI;
+        use GeoIdentifierType as GT;
         use Geoid as G;
-        use GeoidType as GT;
 
         match (geoid, wildcard) {
             // ~~ errors ~~
@@ -101,148 +108,189 @@ impl AcsGeoidQuery {
             (_, Some(GT::Block)) => Err(AcsError::InvalidQuery(String::from(
                 "acs does not support block-level queries",
             ))),
-            (Some(G::Block(_, _, _, _)), _) => Err(AcsError::InvalidQuery(String::from(
-                "acs does not support block-level queries",
-            ))),
+            (Some(GI::Geoid(G::Block(_, _, _, _))), _) => Err(AcsError::InvalidQuery(
+                String::from("acs does not support block-level queries"),
+            )),
 
-            (Some(Geoid::State(_)), Some(GT::BlockGroup)) => Err(AcsError::InvalidQuery(
+            (Some(GI::Geoid(G::State(_))), Some(GT::BlockGroup)) => Err(AcsError::InvalidQuery(
                 String::from("cannot create block group query without County Geoid"),
             )),
-            (Some(Geoid::County(_, _)), Some(GT::Place)) => Err(AcsError::InvalidQuery(
+            (Some(GI::Geoid(G::County(_, _))), Some(GT::Place)) => Err(AcsError::InvalidQuery(
                 String::from("cannot append a 'Place' wildcard to a County Geoid"),
             )),
-            (Some(G::CountySubdivision(_, _, _)), Some(GT::Place)) => Err(AcsError::InvalidQuery(
-                String::from("cannot append a 'Place' wildcard to a CountySubdivision Geoid"),
-            )),
-            (Some(G::CountySubdivision(_, _, _)), Some(GT::CensusTract)) => {
+            (Some(GI::Geoid(G::CountySubdivision(_, _, _))), Some(GT::Place)) => {
+                Err(AcsError::InvalidQuery(String::from(
+                    "cannot append a 'Place' wildcard to a CountySubdivision Geoid",
+                )))
+            }
+            (Some(GI::Geoid(G::CountySubdivision(_, _, _))), Some(GT::CensusTract)) => {
                 Err(AcsError::InvalidQuery(String::from(
                     "cannot append a 'CensusTract' wildcard to a CountySubdivision Geoid",
                 )))
             }
-            (Some(G::CountySubdivision(_, _, _)), Some(GT::BlockGroup)) => {
+            (Some(GI::Geoid(G::CountySubdivision(_, _, _))), Some(GT::BlockGroup)) => {
                 Err(AcsError::InvalidQuery(String::from(
                     "cannot append a 'BlockGroup' wildcard to a CountySubdivision Geoid",
                 )))
             }
-            (Some(Geoid::Place(_, _)), Some(GT::County)) => Err(AcsError::InvalidQuery(
+            (Some(GI::Geoid(G::Place(_, _))), Some(GT::County)) => Err(AcsError::InvalidQuery(
                 String::from("cannot append a 'County' wildcard to a Place Geoid"),
             )),
-            (Some(Geoid::Place(_, _)), Some(GT::CountySubdivision)) => Err(AcsError::InvalidQuery(
-                String::from("cannot append a 'CountySubdivision' wildcard to a Place Geoid"),
-            )),
-            (Some(Geoid::Place(_, _)), Some(GT::CensusTract)) => Err(AcsError::InvalidQuery(
-                String::from("cannot append a 'CensusTract' wildcard to a Place Geoid"),
-            )),
-            (Some(Geoid::Place(_, _)), Some(GT::BlockGroup)) => Err(AcsError::InvalidQuery(
+            (Some(GI::Geoid(G::Place(_, _))), Some(GT::CountySubdivision)) => {
+                Err(AcsError::InvalidQuery(String::from(
+                    "cannot append a 'CountySubdivision' wildcard to a Place Geoid",
+                )))
+            }
+            (Some(GI::Geoid(G::Place(_, _))), Some(GT::CensusTract)) => {
+                Err(AcsError::InvalidQuery(String::from(
+                    "cannot append a 'CensusTract' wildcard to a Place Geoid",
+                )))
+            }
+            (Some(GI::Geoid(G::Place(_, _))), Some(GT::BlockGroup)) => Err(AcsError::InvalidQuery(
                 String::from("cannot append a 'BlockGroup' wildcard to a Place Geoid"),
             )),
-            (Some(Geoid::CensusTract(_, _, _)), Some(GT::State)) => Err(AcsError::InvalidQuery(
-                String::from("cannot append a 'State' wildcard to a CensusTract Geoid"),
-            )),
-            (Some(Geoid::CensusTract(_, _, _)), Some(GT::CountySubdivision)) => {
+            (Some(GI::Geoid(G::CensusTract(_, _, _))), Some(GT::State)) => {
+                Err(AcsError::InvalidQuery(String::from(
+                    "cannot append a 'State' wildcard to a CensusTract Geoid",
+                )))
+            }
+            (Some(GI::Geoid(G::CensusTract(_, _, _))), Some(GT::CountySubdivision)) => {
                 Err(AcsError::InvalidQuery(String::from(
                     "cannot append a 'CountySubdivision' wildcard to a CensusTract Geoid",
                 )))
             }
-            (Some(Geoid::CensusTract(_, _, _)), Some(GT::Place)) => Err(AcsError::InvalidQuery(
-                String::from("cannot append a 'Place' wildcard to a CensusTract Geoid"),
-            )),
-            (Some(Geoid::BlockGroup(_, _, _, _)), Some(GT::State)) => Err(AcsError::InvalidQuery(
-                String::from("cannot append a 'State' wildcard to a BlockGroup Geoid"),
-            )),
-            (Some(Geoid::BlockGroup(_, _, _, _)), Some(GT::CountySubdivision)) => {
+            (Some(GI::Geoid(G::CensusTract(_, _, _))), Some(GT::Place)) => {
+                Err(AcsError::InvalidQuery(String::from(
+                    "cannot append a 'Place' wildcard to a CensusTract Geoid",
+                )))
+            }
+            (Some(GI::Geoid(G::BlockGroup(_, _, _, _))), Some(GT::State)) => {
+                Err(AcsError::InvalidQuery(String::from(
+                    "cannot append a 'State' wildcard to a BlockGroup Geoid",
+                )))
+            }
+            (Some(GI::Geoid(G::BlockGroup(_, _, _, _))), Some(GT::CountySubdivision)) => {
                 Err(AcsError::InvalidQuery(String::from(
                     "cannot append a 'CountySubdivision' wildcard to a BlockGroup Geoid",
                 )))
             }
-            (Some(Geoid::BlockGroup(_, _, _, _)), Some(GT::Place)) => Err(AcsError::InvalidQuery(
-                String::from("cannot append a 'Place' wildcard to a BlockGroup Geoid"),
-            )),
+            (Some(GI::Geoid(G::BlockGroup(_, _, _, _))), Some(GT::Place)) => {
+                Err(AcsError::InvalidQuery(String::from(
+                    "cannot append a 'Place' wildcard to a BlockGroup Geoid",
+                )))
+            }
 
             // ~~ wildcard-only queries for different GEOID levels ~~
             (None, Some(GT::State)) => Ok(AcsGeoidQuery::State(None)),
             (None, Some(GT::County)) => Ok(AcsGeoidQuery::County(None, None)),
             (None, Some(GT::Place)) => Ok(AcsGeoidQuery::Place(None, None)),
+            (None, Some(GT::UrbanArea)) => Ok(AcsGeoidQuery::UrbanArea(None)),
+            (None, Some(GT::Cbsa)) => Ok(AcsGeoidQuery::Cbsa(None)),
+            (None, Some(GT::Csa)) => Ok(AcsGeoidQuery::Csa(None)),
+            (None, Some(GT::Zcta)) => Ok(AcsGeoidQuery::Zcta(None)),
 
             // ~~ queries for wildcards inserted into specific geoids ~~
             // - STATE -
-            (Some(Geoid::State(_)), Some(GT::State)) => Ok(AcsGeoidQuery::State(None)),
-            (Some(Geoid::State(s)), Some(GT::County)) => Ok(AcsGeoidQuery::County(Some(s), None)),
-            (Some(Geoid::State(s)), Some(GT::CountySubdivision)) => {
+            (Some(GI::Geoid(G::State(_))), Some(GT::State)) => Ok(AcsGeoidQuery::State(None)),
+            (Some(GI::Geoid(G::State(s))), Some(GT::County)) => {
+                Ok(AcsGeoidQuery::County(Some(s), None))
+            }
+            (Some(GI::Geoid(G::State(s))), Some(GT::CountySubdivision)) => {
                 Ok(AcsGeoidQuery::CountySubdivision(s, None, None))
             }
-            (Some(Geoid::State(s)), Some(GT::Place)) => Ok(AcsGeoidQuery::Place(Some(s), None)),
-            (Some(Geoid::State(s)), Some(GT::CensusTract)) => {
+            (Some(GI::Geoid(G::State(s))), Some(GT::Place)) => {
+                Ok(AcsGeoidQuery::Place(Some(s), None))
+            }
+            (Some(GI::Geoid(G::State(s))), Some(GT::CensusTract)) => {
                 Ok(AcsGeoidQuery::CensusTract(s, None, None))
             }
 
             // - COUNTY -
-            (Some(Geoid::County(_, c)), Some(GT::State)) => {
+            (Some(GI::Geoid(G::County(_, c))), Some(GT::State)) => {
                 Ok(AcsGeoidQuery::County(None, Some(c)))
             }
-            (Some(Geoid::County(s, _)), Some(GT::County)) => {
+            (Some(GI::Geoid(G::County(s, _))), Some(GT::County)) => {
                 Ok(AcsGeoidQuery::County(Some(s), None))
             }
-            (Some(Geoid::County(s, c)), Some(GT::CountySubdivision)) => {
+            (Some(GI::Geoid(G::County(s, c))), Some(GT::CountySubdivision)) => {
                 Ok(AcsGeoidQuery::CountySubdivision(s, Some(c), None))
             }
-            (Some(Geoid::County(s, c)), Some(GT::CensusTract)) => {
+            (Some(GI::Geoid(G::County(s, c))), Some(GT::CensusTract)) => {
                 Ok(AcsGeoidQuery::CensusTract(s, Some(c), None))
             }
-            (Some(Geoid::County(s, c)), Some(GT::BlockGroup)) => {
+            (Some(GI::Geoid(G::County(s, c))), Some(GT::BlockGroup)) => {
                 Ok(AcsGeoidQuery::BlockGroup(s, Some(c), None, None))
             }
 
             // - COUNTY SUBDIVISION -
-            (Some(G::CountySubdivision(st, ct, cs)), Some(GT::State)) => {
+            (Some(GI::Geoid(G::CountySubdivision(st, ct, cs))), Some(GT::State)) => {
                 Ok(AcsGeoidQuery::CountySubdivision(st, Some(ct), Some(cs)))
             }
-            (Some(G::CountySubdivision(s, _, cs)), Some(GT::County)) => {
+            (Some(GI::Geoid(G::CountySubdivision(s, _, cs))), Some(GT::County)) => {
                 Ok(AcsGeoidQuery::CountySubdivision(s, None, Some(cs)))
             }
-            (Some(G::CountySubdivision(s, ct, _)), Some(GT::CountySubdivision)) => {
+            (Some(GI::Geoid(G::CountySubdivision(s, ct, _))), Some(GT::CountySubdivision)) => {
                 Ok(AcsGeoidQuery::CountySubdivision(s, Some(ct), None))
             }
 
             // - PLACE -
-            (Some(Geoid::Place(_, p)), Some(GT::State)) => Ok(AcsGeoidQuery::Place(None, Some(p))),
-            (Some(Geoid::Place(s, _)), Some(GT::Place)) => Ok(AcsGeoidQuery::Place(Some(s), None)),
+            (Some(GI::Geoid(G::Place(_, p))), Some(GT::State)) => {
+                Ok(AcsGeoidQuery::Place(None, Some(p)))
+            }
+            (Some(GI::Geoid(G::Place(s, _))), Some(GT::Place)) => {
+                Ok(AcsGeoidQuery::Place(Some(s), None))
+            }
 
             // - CENSUS TRACT -
-            (Some(Geoid::CensusTract(s, _, t)), Some(GT::County)) => {
+            (Some(GI::Geoid(G::CensusTract(s, _, t))), Some(GT::County)) => {
                 Ok(AcsGeoidQuery::CensusTract(s, None, Some(t)))
             }
-            (Some(Geoid::CensusTract(s, c, _)), Some(GT::CensusTract)) => {
+            (Some(GI::Geoid(G::CensusTract(s, c, _))), Some(GT::CensusTract)) => {
                 Ok(AcsGeoidQuery::CensusTract(s, Some(c), None))
             }
-            (Some(Geoid::CensusTract(s, c, t)), Some(GT::BlockGroup)) => {
+            (Some(GI::Geoid(G::CensusTract(s, c, t))), Some(GT::BlockGroup)) => {
                 Ok(AcsGeoidQuery::BlockGroup(s, Some(c), Some(t), None))
             }
 
             // - BLOCK GROUP -
-            (Some(Geoid::BlockGroup(s, _, t, b)), Some(GT::County)) => {
+            (Some(GI::Geoid(G::BlockGroup(s, _, t, b))), Some(GT::County)) => {
                 Ok(AcsGeoidQuery::BlockGroup(s, None, Some(t), Some(b)))
             }
-            (Some(Geoid::BlockGroup(s, c, _, b)), Some(GT::CensusTract)) => {
+            (Some(GI::Geoid(G::BlockGroup(s, c, _, b))), Some(GT::CensusTract)) => {
                 Ok(AcsGeoidQuery::BlockGroup(s, Some(c), None, Some(b)))
             }
-            (Some(Geoid::BlockGroup(s, c, t, _)), Some(GT::BlockGroup)) => {
+            (Some(GI::Geoid(G::BlockGroup(s, c, t, _))), Some(GT::BlockGroup)) => {
                 Ok(AcsGeoidQuery::BlockGroup(s, Some(c), Some(t), None))
             }
 
-            // ~~ queries for specific geoids (no wildcards) ~~
-            (Some(Geoid::State(s)), None) => Ok(AcsGeoidQuery::State(Some(s))),
-            (Some(Geoid::County(s, c)), None) => Ok(AcsGeoidQuery::County(Some(s), Some(c))),
-            (Some(Geoid::CountySubdivision(s, ct, cs)), None) => {
+            // - NATIONAL NON-GEOID IDENTIFIERS -
+            (Some(GI::UrbanArea(ua)), Some(GT::UrbanArea)) => {
+                Ok(AcsGeoidQuery::UrbanArea(Some(ua)))
+            }
+            (Some(GI::Cbsa(cbsa)), Some(GT::Cbsa)) => Ok(AcsGeoidQuery::Cbsa(Some(cbsa))),
+            (Some(GI::Csa(csa)), Some(GT::Csa)) => Ok(AcsGeoidQuery::Csa(Some(csa))),
+            (Some(GI::Zcta(zcta)), Some(GT::Zcta)) => Ok(AcsGeoidQuery::Zcta(Some(zcta))),
+            (Some(id), Some(wc)) => Err(AcsError::InvalidQuery(format!(
+                "cannot combine {id} with '{wc}' wildcard"
+            ))),
+
+            // ~~ queries for specific identifiers (no wildcards) ~~
+            (Some(GI::Geoid(G::State(s))), None) => Ok(AcsGeoidQuery::State(Some(s))),
+            (Some(GI::Geoid(G::County(s, c))), None) => Ok(AcsGeoidQuery::County(Some(s), Some(c))),
+            (Some(GI::Geoid(G::CountySubdivision(s, ct, cs))), None) => {
                 Ok(AcsGeoidQuery::CountySubdivision(s, Some(ct), Some(cs)))
             }
-            (Some(Geoid::Place(s, p)), None) => Ok(AcsGeoidQuery::Place(Some(s), Some(p))),
-            (Some(Geoid::CensusTract(s, c, t)), None) => {
+            (Some(GI::Geoid(G::Place(s, p))), None) => Ok(AcsGeoidQuery::Place(Some(s), Some(p))),
+            (Some(GI::Geoid(G::CensusTract(s, c, t))), None) => {
                 Ok(AcsGeoidQuery::CensusTract(s, Some(c), Some(t)))
             }
-            (Some(Geoid::BlockGroup(s, c, t, b)), None) => {
+            (Some(GI::Geoid(G::BlockGroup(s, c, t, b))), None) => {
                 Ok(AcsGeoidQuery::BlockGroup(s, Some(c), Some(t), Some(b)))
             }
+            (Some(GI::UrbanArea(ua)), None) => Ok(AcsGeoidQuery::UrbanArea(Some(ua))),
+            (Some(GI::Cbsa(cbsa)), None) => Ok(AcsGeoidQuery::Cbsa(Some(cbsa))),
+            (Some(GI::Csa(csa)), None) => Ok(AcsGeoidQuery::Csa(Some(csa))),
+            (Some(GI::Zcta(zcta)), None) => Ok(AcsGeoidQuery::Zcta(Some(zcta))),
         }
     }
 
@@ -364,18 +412,49 @@ impl AcsGeoidQuery {
                     ),
                 }
             }
+            G::UrbanArea(ua) => match ua {
+                None => String::from("&for=urban%20area:*"),
+                Some(u) => format!("&for=urban%20area:{}", u.geo_identifier_string()),
+            },
+            G::Cbsa(cbsa) => match cbsa {
+                None => String::from(
+                    "&for=metropolitan%20statistical%20area/micropolitan%20statistical%20area:*",
+                ),
+                Some(c) => format!(
+                    "&for=metropolitan%20statistical%20area/micropolitan%20statistical%20area:{}",
+                    c.geo_identifier_string()
+                ),
+            },
+            G::Csa(csa) => match csa {
+                None => String::from("&for=combined%20statistical%20area:*"),
+                Some(c) => format!(
+                    "&for=combined%20statistical%20area:{}",
+                    c.geo_identifier_string()
+                ),
+            },
+            G::Zcta(zcta) => match zcta {
+                None => String::from("&for=zip%20code%20tabulation%20area:*"),
+                Some(z) => format!(
+                    "&for=zip%20code%20tabulation%20area:{}",
+                    z.geo_identifier_string()
+                ),
+            },
         }
     }
 
-    pub fn response_geoid_type(&self) -> GeoidType {
+    pub fn response_geoid_type(&self) -> GeoIdentifierType {
         use AcsGeoidQuery as G;
         match self {
-            G::State(_) => GeoidType::State,
-            G::County(_, _) => GeoidType::County,
-            G::CountySubdivision(_, _, _) => GeoidType::CountySubdivision,
-            G::Place(_, _) => GeoidType::Place,
-            G::CensusTract(_, _, _) => GeoidType::CensusTract,
-            G::BlockGroup(_, _, _, _) => GeoidType::BlockGroup,
+            G::State(_) => GeoIdentifierType::State,
+            G::County(_, _) => GeoIdentifierType::County,
+            G::CountySubdivision(_, _, _) => GeoIdentifierType::CountySubdivision,
+            G::Place(_, _) => GeoIdentifierType::Place,
+            G::CensusTract(_, _, _) => GeoIdentifierType::CensusTract,
+            G::BlockGroup(_, _, _, _) => GeoIdentifierType::BlockGroup,
+            G::UrbanArea(_) => GeoIdentifierType::UrbanArea,
+            G::Cbsa(_) => GeoIdentifierType::Cbsa,
+            G::Csa(_) => GeoIdentifierType::Csa,
+            G::Zcta(_) => GeoIdentifierType::Zcta,
         }
     }
 
@@ -401,6 +480,12 @@ impl AcsGeoidQuery {
                 String::from("tract"),
                 String::from("block group"),
             ],
+            G::UrbanArea(_) => vec![String::from("urban area")],
+            G::Cbsa(_) => vec![String::from(
+                "metropolitan statistical area/micropolitan statistical area",
+            )],
+            G::Csa(_) => vec![String::from("combined statistical area")],
+            G::Zcta(_) => vec![String::from("zip code tabulation area")],
         }
     }
 
@@ -412,28 +497,25 @@ impl AcsGeoidQuery {
             AcsGeoidQuery::Place(_, _) => 2,
             AcsGeoidQuery::CensusTract(_, _, _) => 3,
             AcsGeoidQuery::BlockGroup(_, _, _, _) => 4,
+            AcsGeoidQuery::UrbanArea(_)
+            | AcsGeoidQuery::Cbsa(_)
+            | AcsGeoidQuery::Csa(_)
+            | AcsGeoidQuery::Zcta(_) => 1,
         }
     }
 
-    pub fn get_geoid_type(&self) -> GeoidType {
-        match self {
-            AcsGeoidQuery::State(_) => GeoidType::State,
-            AcsGeoidQuery::County(_, _) => GeoidType::County,
-            AcsGeoidQuery::CountySubdivision(_, _, _) => GeoidType::CountySubdivision,
-            AcsGeoidQuery::Place(_, _) => GeoidType::Place,
-            AcsGeoidQuery::CensusTract(_, _, _) => GeoidType::CensusTract,
-            AcsGeoidQuery::BlockGroup(_, _, _, _) => GeoidType::BlockGroup,
-        }
+    pub fn get_geoid_type(&self) -> GeoIdentifierType {
+        self.response_geoid_type()
     }
 
-    /// builds a function that unpacks the ACS query values representing a geoid.
+    /// builds a function that unpacks the ACS query values representing a geographic identifier.
     /// these return as values in an array of different lengths, depending on the scope of
     /// the original query.
     pub fn build_deserialize_geoid_fn(&self) -> DeserializeGeoidFn {
-        let geoid_type = self.get_geoid_type();
+        let id_type = self.get_geoid_type();
         let f: DeserializeGeoidFn = Rc::new(move |vals| {
             let strings = as_strings(&vals)?;
-            Ok(geoid_type.geoid_from_slice_of_strings(&strings)?)
+            Ok(id_type.identifier_from_slice_of_strings(&strings)?)
         });
         f
     }

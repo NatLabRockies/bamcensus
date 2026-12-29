@@ -1,12 +1,12 @@
 use bamcensus::BamcensusError;
 use bamcensus_acs::AcsError;
-use bamcensus_core::{GeoidError, SpatialError};
+use bamcensus_core::{GeoIdentifierError, SpatialError};
 use bamcensus_lehd::LehdError;
 use bamcensus_tiger::TigerError;
 use pyo3::exceptions::{PyConnectionError, PyIOError, PyRuntimeError, PyValueError};
 use pyo3::PyErr;
 
-pub fn geoid_err_to_py(err: GeoidError) -> PyErr {
+pub fn geo_identifier_err_to_py(err: GeoIdentifierError) -> PyErr {
     PyValueError::new_err(err.to_string())
 }
 
@@ -37,8 +37,10 @@ pub fn classify_tiger_err(err: &TigerError) -> PyErrorKind {
     match err {
         TigerError::Core(_)
         | TigerError::Geoid(_)
+        | TigerError::GeoIdentifier(_)
         | TigerError::Spatial(_)
         | TigerError::UnsupportedYear { .. }
+        | TigerError::UnsupportedGeography { .. }
         | TigerError::WktParse { .. }
         | TigerError::GeoJsonParse { .. }
         | TigerError::GeoJsonMissingGeometry
@@ -73,6 +75,7 @@ pub fn classify_acs_err(err: &AcsError) -> PyErrorKind {
     match err {
         AcsError::Core(_)
         | AcsError::Geoid(_)
+        | AcsError::GeoIdentifier(_)
         | AcsError::UnknownAcsType { .. }
         | AcsError::DatasetUnavailable { .. }
         | AcsError::InvalidVariables { .. }
@@ -132,6 +135,7 @@ pub fn classify_bamcensus_err(err: &BamcensusError) -> PyErrorKind {
     match err {
         BamcensusError::Core(_)
         | BamcensusError::Geoid(_)
+        | BamcensusError::GeoIdentifier(_)
         | BamcensusError::Spatial(_)
         | BamcensusError::InvalidCliArgs(_)
         | BamcensusError::UnsupportedQuery(_) => PyErrorKind::Value,
@@ -154,6 +158,8 @@ pub fn bamcensus_err_to_py(err: BamcensusError) -> PyErr {
 
 #[cfg(test)]
 mod tests {
+    use bamcensus_core::GeoidError;
+
     use super::*;
 
     #[test]

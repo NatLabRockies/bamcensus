@@ -1,5 +1,5 @@
 use crate::model::AcsType;
-use bamcensus_core::{CoreError, GeoidError};
+use bamcensus_core::{CoreError, GeoIdentifierError, GeoidError};
 use thiserror::Error;
 
 /// Errors arising from ACS API queries, response parsing, and aggregation.
@@ -10,6 +10,9 @@ pub enum AcsError {
 
     #[error(transparent)]
     Geoid(#[from] GeoidError),
+
+    #[error(transparent)]
+    GeoIdentifier(#[from] GeoIdentifierError),
 
     #[error("unknown acs type {value}")]
     UnknownAcsType { value: u64 },

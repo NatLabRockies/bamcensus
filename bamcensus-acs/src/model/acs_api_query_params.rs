@@ -56,7 +56,7 @@ impl AcsApiQueryParams {
     /// their state name, population value, and state FIPS code.
     ///
     /// ```rust
-    /// use bamcensus_core::model::identifier::{fips, GeoidType};
+    /// use bamcensus_core::model::identifier::{fips, GeoIdentifierType};
     /// use bamcensus_acs::model::{
     ///     AcsType,
     ///     AcsGeoidQuery,
@@ -67,7 +67,7 @@ impl AcsApiQueryParams {
     /// let acs_year: u64 = 2022;
     /// let acs_type: AcsType = AcsType::FiveYear;
     /// let queries = vec![String::from("NAME"), String::from("B01001_001E")];
-    /// let acs_geoid_query: AcsGeoidQuery = AcsGeoidQuery::new(None, Some(GeoidType::State)).unwrap();
+    /// let acs_geoid_query: AcsGeoidQuery = AcsGeoidQuery::new(None, Some(GeoIdentifierType::State)).unwrap();
     /// let api_query_params = AcsApiQueryParams::new(Some(base_url), acs_year, acs_type, queries, acs_geoid_query, None);
     /// let api_url = api_query_params.build_url().unwrap();
     /// assert_eq!(api_url, String::from("https://api.census.gov/data/2022/acs/acs5?get=NAME,B01001_001E&for=state:*"))
@@ -76,7 +76,7 @@ impl AcsApiQueryParams {
     /// their state name, population value, and state FIPS code.
     ///
     /// ```rust
-    /// use bamcensus_core::model::identifier::{fips, GeoidType, Geoid};
+    /// use bamcensus_core::model::identifier::{fips, GeoIdentifierType, GeoIdentifier, Geoid};
     /// use bamcensus_acs::model::{
     ///     AcsType,
     ///     AcsGeoidQuery,
@@ -87,7 +87,7 @@ impl AcsApiQueryParams {
     /// let acs_year: u64 = 2022;
     /// let acs_type: AcsType = AcsType::FiveYear;
     /// let queries = vec![String::from("NAME"), String::from("B01001_001E")];
-    /// let acs_geoid_query: AcsGeoidQuery = AcsGeoidQuery::new(Some(Geoid::State(fips::State(08))), Some(GeoidType::County)).unwrap();
+    /// let acs_geoid_query: AcsGeoidQuery = AcsGeoidQuery::new(Some(GeoIdentifier::from(Geoid::State(fips::State(08)))), Some(GeoIdentifierType::County)).unwrap();
     /// let api_query_params = AcsApiQueryParams::new(Some(base_url), acs_year, acs_type, queries, acs_geoid_query, None);
     /// let api_url = api_query_params.build_url().unwrap();
     /// assert_eq!(api_url, String::from("https://api.census.gov/data/2022/acs/acs5?get=NAME,B01001_001E&for=county:*&in=state:08"))

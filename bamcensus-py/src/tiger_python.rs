@@ -2,7 +2,7 @@ use crate::error::tiger_err_to_py;
 use crate::py_args::{
     build_retry_client, insert_tiger_attributes, parse_nonzero_usize, parse_spatial_predicate,
 };
-use bamcensus_core::model::identifier::{GeoidType, HasGeoidString};
+use bamcensus_core::model::identifier::{GeoIdentifierType, HasGeoIdentifierString};
 use bamcensus_tiger::model::TigerResourceBuilder;
 use bamcensus_tiger::ops::geometry_io::parse_geometry_input;
 use bamcensus_tiger::ops::spatial_resolver;
@@ -28,7 +28,7 @@ pub fn resolve_geoids_python<'a>(
     max_retries: Option<u32>,
     py: Python<'a>,
 ) -> PyResult<Bound<'a, PyList>> {
-    let target_type: GeoidType = serde_json::from_str(output_resolution.trim())
+    let target_type: GeoIdentifierType = serde_json::from_str(output_resolution.trim())
         .or_else(|_| {
             serde_json::from_value(serde_json::Value::String(
                 output_resolution.trim().to_string(),
@@ -73,7 +73,7 @@ pub fn resolve_geoids_python<'a>(
             .into_iter()
             .map(|(geoid, geom)| {
                 let dict = PyDict::new(py);
-                dict.set_item("geoid", geoid.geoid_string())?;
+                dict.set_item("geoid", geoid.geo_identifier_string())?;
                 if include_geometry {
                     let wkt = geom.to_wkt().map_err(|e| {
                         PyRuntimeError::new_err(format!("WKT serialization error: {e}"))
@@ -91,7 +91,7 @@ pub fn resolve_geoids_python<'a>(
         let geoids: Vec<String> = resolved
             .matched_geometries
             .into_iter()
-            .map(|(geoid, _)| geoid.geoid_string())
+            .map(|(geoid, _)| geoid.geo_identifier_string())
             .collect();
         PyList::new(py, geoids)
     }

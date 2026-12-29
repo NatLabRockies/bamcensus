@@ -1,6 +1,7 @@
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 use std::fmt::Display;
+use std::str::FromStr;
 
 #[derive(Default, ValueEnum, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
@@ -19,10 +20,10 @@ pub enum OdJobSegment {
     SI03,
 }
 
-impl TryFrom<&str> for OdJobSegment {
-    type Error = crate::error::LehdError;
+impl FromStr for OdJobSegment {
+    type Err = crate::error::LehdError;
 
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value {
             "S000" => Ok(Self::S000),
             "SA01" => Ok(Self::SA01),

@@ -48,7 +48,7 @@ impl LodesCliArgs {
         match &self.geoids {
             Some(s) => s
                 .split(',')
-                .map(|v| Geoid::try_from(v).map_err(LehdError::from))
+                .map(|v| v.parse().map_err(LehdError::from))
                 .collect::<Result<Vec<_>, _>>(),
             None => Ok(Geoid::all_states()),
         }

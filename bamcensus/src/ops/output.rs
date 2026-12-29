@@ -9,7 +9,7 @@ use crate::model::output::{
     features_from_tiger, pivot_acs_rows, pivot_lodes_od_rows, pivot_lodes_rows,
     resolve_tiger_column_name, OutputFeature, OutputFormat, OutputValue,
 };
-use bamcensus_core::model::identifier::{Geoid, HasGeoidString};
+use bamcensus_core::model::identifier::{GeoIdentifier, HasGeoIdentifierString, HasGeoidString};
 use bamcensus_tiger::model::TigerAttributes;
 use geo::Geometry;
 use geozero::geojson::GeoJsonWriter;
@@ -95,7 +95,7 @@ pub fn write_lodes_od_output(
 
 /// Write TIGER polygon resolution results in the requested [`OutputFormat`].
 pub fn write_tiger_output(
-    rows: Vec<(Geoid, Geometry<f64>, Option<TigerAttributes>)>,
+    rows: Vec<(GeoIdentifier, Geometry<f64>, Option<TigerAttributes>)>,
     path: Option<&Path>,
     format: OutputFormat,
 ) -> Result<(), BamcensusError> {
@@ -156,7 +156,7 @@ fn write_acs_csv(rows: Vec<AcsTigerRow>, path: &Path) -> Result<(), BamcensusErr
             })?;
 
         for row in rows {
-            let geoid = row.geoid.geoid_string();
+            let geoid = row.geoid.geo_identifier_string();
             let value_str = OutputValue::from(&row.acs_value.value).to_string();
             let wkt = row.geometry.to_wkt()?;
             let mut record = vec![geoid, row.acs_value.name, value_str, wkt];
@@ -406,7 +406,7 @@ fn write_lodes_od_csv(
 }
 
 fn write_tiger_csv(
-    rows: Vec<(Geoid, Geometry<f64>, Option<TigerAttributes>)>,
+    rows: Vec<(GeoIdentifier, Geometry<f64>, Option<TigerAttributes>)>,
     path: Option<&Path>,
 ) -> Result<(), BamcensusError> {
     let has_tiger_attrs = rows.iter().any(|(_, _, attrs)| attrs.is_some());
@@ -433,7 +433,7 @@ fn write_tiger_csv(
                     source,
                 })?;
             for (geoid, geom, attrs) in &rows {
-                let mut record = vec![geoid.geoid_string()];
+                let mut record = vec![geoid.geo_identifier_string()];
                 if include_geometry {
                     record.push(geom.to_wkt()?);
                 }
@@ -750,8 +750,8 @@ mod tests {
     use geo::{polygon, MultiPolygon};
 
     fn sample_acs_rows() -> Vec<AcsTigerRow> {
-        let g1 = Geoid::try_from("08031").unwrap();
-        let g2 = Geoid::try_from("08059").unwrap();
+        let g1: GeoIdentifier = "08031".parse().unwrap();
+        let g2: GeoIdentifier = "08059".parse().unwrap();
         let poly1 = Geometry::Polygon(polygon![
             (x: -105.0, y: 39.0),
             (x: -104.0, y: 39.0),
@@ -907,11 +907,12 @@ mod tests {
 
     #[test]
     fn writes_od_csv_geojson_and_rejects_both_for_shapefile() {
+        use bamcensus_core::model::identifier::Geoid;
         use bamcensus_lehd::model::{OdJobSegment, OdValue};
 
         let dir = tempfile::tempdir().unwrap();
-        let orig = Geoid::try_from("08059").unwrap();
-        let dest = Geoid::try_from("08031").unwrap();
+        let orig: Geoid = "08059".parse().unwrap();
+        let dest: Geoid = "08031".parse().unwrap();
         let poly = Geometry::Polygon(polygon![
             (x: -105.0, y: 39.0),
             (x: -104.0, y: 39.0),

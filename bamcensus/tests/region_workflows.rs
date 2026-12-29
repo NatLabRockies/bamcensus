@@ -2,7 +2,7 @@
 
 use bamcensus::app::{acs_tiger, lodes_tiger};
 use bamcensus_acs::model::AcsType;
-use bamcensus_core::model::identifier::{Geoid, GeoidType, HasGeoidString};
+use bamcensus_core::model::identifier::{GeoIdentifierType, GeoidType, HasGeoIdentifierString};
 use bamcensus_core::model::spatial::{RegionFilter, SpatialPredicate};
 use bamcensus_core::ops::http::{RetryClient, RetryConfig};
 use bamcensus_lehd::model::{FallbackPolicy, LodesDataset, WacSegment};
@@ -113,7 +113,7 @@ fn polygon_acs_joins_cached_geometries_and_filters_wildcard_results() {
                 acs_type: AcsType::FiveYear,
                 acs_get_query: vec!["NAME".into(), "B01001_001E".into()],
                 region: region(square(1.0, 1.0, 4.0, 4.0), SpatialPredicate::Within),
-                output_resolution: Some(GeoidType::CensusTract),
+                output_resolution: Some(GeoIdentifierType::CensusTract),
                 acs_token: None,
                 keep_tiger_fields: false,
             };
@@ -127,11 +127,11 @@ fn polygon_acs_joins_cached_geometries_and_filters_wildcard_results() {
             let spatial = acs_tiger::run_region_with_client(&custom, &params).await.unwrap();
             assert!(spatial.tiger_errors.is_empty() && spatial.join_errors.is_empty());
             assert_eq!(spatial.join_dataset.len(), 2);
-            assert!(spatial.join_dataset.iter().all(|row| row.geoid.geoid_string() == "08031000100"));
+            assert!(spatial.join_dataset.iter().all(|row| row.geoid.geo_identifier_string() == "08031000100"));
             assert_eq!(spatial.join_dataset[0].acs_value.value, "selected");
             assert_eq!(spatial.join_dataset[1].acs_value.value, "10");
 
-            params.region = RegionFilter::Geoids(vec![Geoid::try_from("08031000100").unwrap()]);
+            params.region = RegionFilter::GeoIdentifiers(vec!["08031000100".parse().unwrap()]);
             params.output_resolution = None;
             let error = acs_tiger::run_region_with_client(&disabled, &params).await.err().unwrap();
             assert!(error.to_string().contains("503"));
@@ -146,7 +146,7 @@ fn polygon_acs_joins_cached_geometries_and_filters_wildcard_results() {
             assert!(requests[4..].iter().all(|request| request.contains("&for=tract:000100&in=state:08&in=county:031")));
 
             params.region = region(square(6.0, 6.0, 7.0, 7.0), SpatialPredicate::Within);
-            params.output_resolution = Some(GeoidType::CensusTract);
+            params.output_resolution = Some(GeoIdentifierType::CensusTract);
             let empty = acs_tiger::run_region(&params).await.unwrap();
             assert!(empty.join_dataset.is_empty() && empty.tiger_errors.is_empty() && empty.join_errors.is_empty());
 

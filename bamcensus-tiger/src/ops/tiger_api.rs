@@ -2,8 +2,7 @@ use crate::error::TigerError;
 use crate::model::{
     TigerAttributes, TigerFeature, TigerFieldValue, TigerResource, TigerResourceBuilder,
 };
-use bamcensus_core::model::identifier::Geoid;
-use bamcensus_core::model::identifier::GeoidType;
+use bamcensus_core::model::identifier::{GeoIdentifier, GeoIdentifierType};
 use bamcensus_core::ops::cache::DiskCache;
 use bamcensus_core::ops::http::{RetryClient, TransientError};
 use futures::{stream, StreamExt};
@@ -36,8 +35,8 @@ const MAX_CONCURRENT_DOWNLOADS: usize = 8;
 pub async fn run(
     client: &RetryClient,
     builder: &TigerResourceBuilder,
-    geoids: &[&Geoid],
-) -> Result<Vec<Result<Vec<(Geoid, Geometry)>, TigerError>>, TigerError> {
+    geoids: &[&GeoIdentifier],
+) -> Result<Vec<Result<Vec<(GeoIdentifier, Geometry)>, TigerError>>, TigerError> {
     let results = run_with_options(client, builder, geoids, false).await?;
     Ok(results
         .into_iter()
@@ -52,12 +51,12 @@ pub async fn run(
         .collect())
 }
 
-/// Runs TIGER/Lines downloads for the target geoids, optionally retaining all
+/// Runs TIGER/Lines downloads for the target identifiers, optionally retaining all
 /// DBF attributes from each matched feature.
 pub async fn run_with_options(
     client: &RetryClient,
     builder: &TigerResourceBuilder,
-    geoids: &[&Geoid],
+    geoids: &[&GeoIdentifier],
     keep_tiger_fields: bool,
 ) -> Result<Vec<Result<Vec<TigerFeature>, TigerError>>, TigerError> {
     let uris = builder.create_resources(geoids)?;
@@ -121,7 +120,11 @@ pub(crate) async fn read_resource<T, F>(
     select: F,
 ) -> Result<Vec<T>, TigerError>
 where
-    F: FnMut(Geoid, Geometry<f64>, Option<TigerAttributes>) -> Result<Option<T>, TigerError>,
+    F: FnMut(
+        GeoIdentifier,
+        Geometry<f64>,
+        Option<TigerAttributes>,
+    ) -> Result<Option<T>, TigerError>,
 {
     let file = get_or_download_tiger_zip(client, &resource.uri).await?;
     let mut archive = ZipArchive::new(file).map_err(|source| TigerError::Zip {
@@ -269,7 +272,7 @@ fn tiger_cache_path(uri: &str) -> Option<PathBuf> {
 const GEOID_COLUMN_NAMES: [&str; 3] = ["GEOID", "GEOID20", "GEOID10"];
 
 struct TigerFeatureCollector<T, F> {
-    geoid_type: GeoidType,
+    geoid_type: GeoIdentifierType,
     keep_tiger_fields: bool,
     select: F,
     geo_writer: GeoWriter,
@@ -282,7 +285,7 @@ struct TigerFeatureCollector<T, F> {
 }
 
 impl<T, F> TigerFeatureCollector<T, F> {
-    fn new(geoid_type: GeoidType, keep_tiger_fields: bool, select: F) -> Self {
+    fn new(geoid_type: GeoIdentifierType, keep_tiger_fields: bool, select: F) -> Self {
         Self {
             geoid_type,
             keep_tiger_fields,
@@ -297,7 +300,7 @@ impl<T, F> TigerFeatureCollector<T, F> {
         }
     }
 
-    fn resolve_geoid(&self) -> Result<Geoid, TigerError> {
+    fn resolve_geoid(&self) -> Result<GeoIdentifier, TigerError> {
         let (Some(field), Some(value)) = (&self.geoid_field, &self.geoid_value) else {
             return Err(TigerError::MissingGeoidColumn {
                 candidates: GEOID_COLUMN_NAMES.iter().join(","),
@@ -307,7 +310,7 @@ impl<T, F> TigerFeatureCollector<T, F> {
             Ok(s) if s.is_empty() => Err(TigerError::EmptyGeoidField {
                 field: field.clone(),
             }),
-            Ok(s) => Ok(self.geoid_type.geoid_from_str(s)?),
+            Ok(s) => Ok(self.geoid_type.identifier_from_str(s)?),
             Err(found) => Err(TigerError::InvalidGeoidFieldType {
                 field: field.clone(),
                 value: found.clone(),
@@ -412,7 +415,11 @@ impl<T, F> PropertyProcessor for TigerFeatureCollector<T, F> {
 
 impl<T, F> FeatureProcessor for TigerFeatureCollector<T, F>
 where
-    F: FnMut(Geoid, Geometry<f64>, Option<TigerAttributes>) -> Result<Option<T>, TigerError>,
+    F: FnMut(
+        GeoIdentifier,
+        Geometry<f64>,
+        Option<TigerAttributes>,
+    ) -> Result<Option<T>, TigerError>,
 {
     fn feature_begin(&mut self, _idx: u64) -> geozero::error::Result<()> {
         let _ = self.geo_writer.take_geometry();
@@ -862,7 +869,7 @@ mod tests {
                 socket.write_all(&body).await.unwrap();
             }
         });
-        let resource = TigerResource::new(uri.clone(), GeoidType::County, None);
+        let resource = TigerResource::new(uri.clone(), GeoIdentifierType::County, None);
         let client = RetryClient::default();
 
         let without_attrs = read_resource(&client, &resource, false, |geoid, geom, attrs| {

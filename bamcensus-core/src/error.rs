@@ -1,4 +1,4 @@
-use crate::model::identifier::GeoidType;
+use crate::model::identifier::{GeoIdentifierType, GeoidType};
 use thiserror::Error;
 
 /// Errors arising from GEOID, FIPS, and state code parsing or conversion.
@@ -91,11 +91,56 @@ pub enum SpatialError {
     InvalidCoordinates,
 }
 
+/// Errors arising from [`crate::model::identifier::GeoIdentifier`] parsing or conversion.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum GeoIdentifierError {
+    #[error(transparent)]
+    Geoid(#[from] GeoidError),
+
+    #[error("GeoIdentifier must contain only ASCII characters, found: {value}")]
+    NonAscii { value: String },
+
+    #[error("for {identifier_type} identifier, expected {expected}-digit value, found: {found}")]
+    ExpectedLength {
+        identifier_type: GeoIdentifierType,
+        expected: &'static str,
+        found: String,
+    },
+
+    #[error(
+        "for {identifier_type}-level query, expected {expected} identifier column(s), found {found}: {values}"
+    )]
+    ColumnCountMismatch {
+        identifier_type: GeoIdentifierType,
+        expected: usize,
+        found: usize,
+        values: String,
+    },
+
+    #[error(
+        "raw identifier value should be a string wrapping an integer, found '{value}': {source}"
+    )]
+    InvalidNumericComponent {
+        value: String,
+        #[source]
+        source: std::num::ParseIntError,
+    },
+
+    #[error("unknown identifier type '{value}'")]
+    UnknownIdentifierType { value: String },
+
+    #[error("{identifier_type} is not a hierarchical Geoid type")]
+    NotAGeoid { identifier_type: GeoIdentifierType },
+}
+
 /// Unified error type for `bamcensus-core`.
 #[derive(Debug, Clone, PartialEq, Error)]
 pub enum CoreError {
     #[error(transparent)]
     Geoid(#[from] GeoidError),
+
+    #[error(transparent)]
+    GeoIdentifier(#[from] GeoIdentifierError),
 
     #[error(transparent)]
     Spatial(#[from] SpatialError),

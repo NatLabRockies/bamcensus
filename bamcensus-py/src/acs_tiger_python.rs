@@ -7,7 +7,7 @@ use crate::py_args::{
 use bamcensus::app::acs_tiger::{self, AcsRegionQueryParams};
 use bamcensus_acs::api::variables_api;
 use bamcensus_acs::model::AcsType;
-use bamcensus_core::model::identifier::HasGeoidString;
+use bamcensus_core::model::identifier::HasGeoIdentifierString;
 use geozero::ToWkt;
 use itertools::Itertools;
 use pyo3::types::PyDict;
@@ -94,7 +94,7 @@ pub fn run_acs_tiger_python<'a>(
             let dict: Bound<'_, PyDict> = PyDict::new(py);
             let value_json = row.acs_value.value;
 
-            dict.set_item("geoid", row.geoid.geoid_string())?;
+            dict.set_item("geoid", row.geoid.geo_identifier_string())?;
             dict.set_item("name", row.acs_value.name)?;
             match value_json {
                 serde_json::Value::Null => dict.set_item("value", PyNone::get(py)),

@@ -2,7 +2,9 @@ use crate::error::{BamcensusError, JoinError};
 use crate::model::acs_tiger_row::AcsTigerRow;
 use bamcensus_acs::api::{acs_api, variables_api};
 use bamcensus_acs::model::{AcsApiQueryParams, AcsGeoidQuery, AcsType, AcsValue};
-use bamcensus_core::model::identifier::{Geoid, GeoidType};
+use bamcensus_core::model::identifier::{
+    GeoIdentifier, GeoIdentifierType, GeoidType, HasGeoIdentifierType,
+};
 use bamcensus_core::model::spatial::RegionFilter;
 use bamcensus_core::ops::http::RetryClient;
 use bamcensus_tiger::model::{TigerFeature, TigerResourceBuilder};
@@ -18,7 +20,7 @@ pub struct AcsTigerResponse {
     pub join_errors: Vec<JoinError>,
 }
 
-/// Parameters for querying ACS by GEOIDs or a polygonal region.
+/// Parameters for querying ACS by geographic identifiers or a polygonal region.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct AcsRegionQueryParams {
@@ -30,16 +32,16 @@ pub struct AcsRegionQueryParams {
     /// ACS variable names.
     pub acs_get_query: Vec<String>,
     pub region: RegionFilter,
-    /// Required for polygon queries. For GEOIDs this is the ACS wildcard level.
-    pub output_resolution: Option<GeoidType>,
+    /// Required for polygon queries. For explicit identifiers this is the ACS wildcard level.
+    pub output_resolution: Option<GeoIdentifierType>,
     pub acs_token: Option<String>,
     /// Retain all TIGER/Line DBF attributes on each joined row.
     #[serde(default)]
     pub keep_tiger_fields: bool,
 }
 
-/// runs a query to ACS. the result will include a list of GEOIDs alongside
-/// ACS data. all GEOIDs are used to run a set of downloads from the TIGER/Lines
+/// runs a query to ACS. the result will include a list of geographic identifiers alongside
+/// ACS data. all identifiers are used to run a set of downloads from the TIGER/Lines
 /// datasets. the geometries from TIGER are combined with the ACS data producing
 /// AcsTigerRows.
 ///
@@ -48,13 +50,13 @@ pub struct AcsRegionQueryParams {
 /// ```no_run
 /// use bamcensus::app::acs_tiger;
 /// use bamcensus_acs::model::{AcsApiQueryParams, AcsGeoidQuery, AcsType};
-/// use bamcensus_core::model::identifier::{fips, Geoid, GeoidType};
+/// use bamcensus_core::model::identifier::{fips, GeoIdentifier, GeoIdentifierType, Geoid};
 ///
 /// let year = 2020;
 /// let acs_type = AcsType::FiveYear;
 /// let acs_get_query = vec![String::from("NAME"), String::from("B01001_001E")];
-/// let geoid = Geoid::State(fips::State(8));
-/// let wildcard = Some(GeoidType::County);
+/// let geoid = GeoIdentifier::from(Geoid::State(fips::State(8)));
+/// let wildcard = Some(GeoIdentifierType::County);
 ///
 /// let acs_geoid_query = AcsGeoidQuery::new(Some(geoid), wildcard).unwrap();
 /// let query_params = AcsApiQueryParams::new(
@@ -151,7 +153,7 @@ pub async fn run_region_with_client(
     params: &AcsRegionQueryParams,
 ) -> Result<AcsTigerResponse, BamcensusError> {
     match &params.region {
-        RegionFilter::Geoids(geoids) => {
+        RegionFilter::GeoIdentifiers(geoids) => {
             let queries = if geoids.is_empty() {
                 vec![AcsGeoidQuery::new(None, params.output_resolution)?]
             } else {
@@ -176,7 +178,7 @@ pub async fn run_region_with_client(
                     "polygon ACS queries require an output resolution".to_string(),
                 )
             })?;
-            if target == GeoidType::Block {
+            if target == GeoIdentifierType::Block {
                 return Err(BamcensusError::UnsupportedQuery(
                     "ACS does not support block-level queries".to_string(),
                 ));
@@ -243,19 +245,35 @@ fn acs_query_params(
 }
 
 fn spatial_acs_queries(
-    target: GeoidType,
-    geometries: &[(Geoid, Geometry<f64>)],
+    target: GeoIdentifierType,
+    geometries: &[(GeoIdentifier, Geometry<f64>)],
 ) -> Result<Vec<AcsGeoidQuery>, BamcensusError> {
+    if matches!(
+        target,
+        GeoIdentifierType::UrbanArea
+            | GeoIdentifierType::Cbsa
+            | GeoIdentifierType::Csa
+            | GeoIdentifierType::Zcta
+    ) {
+        return Ok(vec![AcsGeoidQuery::new(None, Some(target))?]);
+    }
+
+    let target_geoid_type = GeoidType::try_from(target)?;
     let parents = geometries
         .iter()
-        .map(|(geoid, _)| {
-            if geoid.geoid_type() != target {
+        .map(|(id, _)| {
+            if id.geo_identifier_type() != target {
                 return Err(BamcensusError::UnsupportedQuery(format!(
                     "expected {target} geometry, found {}",
-                    geoid.geoid_type()
+                    id.geo_identifier_type()
                 )));
             }
-            match target {
+            let geoid = id.as_geoid().ok_or_else(|| {
+                BamcensusError::UnsupportedQuery(format!(
+                    "expected hierarchical Geoid for {target}, found {id}"
+                ))
+            })?;
+            match target_geoid_type {
                 GeoidType::State => Ok(geoid.clone()),
                 GeoidType::County | GeoidType::Place => Ok(geoid.to_state()),
                 GeoidType::CountySubdivision | GeoidType::CensusTract | GeoidType::BlockGroup => {
@@ -271,20 +289,23 @@ fn spatial_acs_queries(
         .into_iter()
         .unique()
         .map(|parent| {
-            let wildcard = if target == GeoidType::State {
+            let wildcard = if target == GeoIdentifierType::State {
                 None
             } else {
                 Some(target)
             };
-            Ok(AcsGeoidQuery::new(Some(parent), wildcard)?)
+            Ok(AcsGeoidQuery::new(
+                Some(GeoIdentifier::from(parent)),
+                wildcard,
+            )?)
         })
         .collect()
 }
 
 #[cfg(test)]
 fn finish_response(
-    acs_rows: Vec<(Geoid, Vec<AcsValue>)>,
-    tiger_rows_nested: Vec<Vec<(Geoid, Geometry<f64>)>>,
+    acs_rows: Vec<(GeoIdentifier, Vec<AcsValue>)>,
+    tiger_rows_nested: Vec<Vec<(GeoIdentifier, Geometry<f64>)>>,
     tiger_errors: Vec<TigerError>,
 ) -> Result<AcsTigerResponse, BamcensusError> {
     let features = tiger_rows_nested
@@ -304,7 +325,7 @@ fn finish_response(
 }
 
 fn finish_feature_response(
-    acs_rows: Vec<(Geoid, Vec<AcsValue>)>,
+    acs_rows: Vec<(GeoIdentifier, Vec<AcsValue>)>,
     tiger_features_nested: Vec<Vec<TigerFeature>>,
     tiger_errors: Vec<TigerError>,
 ) -> Result<AcsTigerResponse, BamcensusError> {
@@ -334,11 +355,11 @@ mod tests {
     use bamcensus_core::model::spatial::SpatialPredicate;
     use geo::{polygon, Geometry};
 
-    fn geometries(ids: &[&str]) -> Vec<(Geoid, Geometry<f64>)> {
+    fn geometries(ids: &[&str]) -> Vec<(GeoIdentifier, Geometry<f64>)> {
         ids.iter()
             .map(|id| {
                 (
-                    Geoid::try_from(*id).unwrap(),
+                    id.parse().unwrap(),
                     Geometry::Polygon(polygon![(x: 0.0, y: 0.0), (x: 1.0, y: 0.0), (x: 0.0, y: 1.0), (x: 0.0, y: 0.0)]),
                 )
             })
@@ -348,24 +369,24 @@ mod tests {
     #[test]
     fn spatial_queries_use_appropriate_parents_without_duplicates() {
         let cases = [
-            (GeoidType::State, vec!["08"], vec!["&for=state:08"]),
+            (GeoIdentifierType::State, vec!["08"], vec!["&for=state:08"]),
             (
-                GeoidType::County,
+                GeoIdentifierType::County,
                 vec!["08031", "08059"],
                 vec!["&for=county:*&in=state:08"],
             ),
             (
-                GeoidType::Place,
+                GeoIdentifierType::Place,
                 vec!["0812345", "0854321"],
                 vec!["&for=place:*&in=state:08"],
             ),
             (
-                GeoidType::CountySubdivision,
+                GeoIdentifierType::CountySubdivision,
                 vec!["0803112345"],
                 vec!["&for=county%20subdivision:*&in=state:08&in=county:031"],
             ),
             (
-                GeoidType::CensusTract,
+                GeoIdentifierType::CensusTract,
                 vec!["08031000100", "08031000200", "08059000100"],
                 vec![
                     "&for=tract:*&in=state:08&in=county:031",
@@ -373,9 +394,19 @@ mod tests {
                 ],
             ),
             (
-                GeoidType::BlockGroup,
+                GeoIdentifierType::BlockGroup,
                 vec!["080310001001"],
                 vec!["&for=block%20group:*&in=state:08&in=county:031&in=tract:*"],
+            ),
+            (
+                GeoIdentifierType::UrbanArea,
+                vec!["urban_area=23527"],
+                vec!["&for=urban%20area:*"],
+            ),
+            (
+                GeoIdentifierType::Cbsa,
+                vec!["cbsa=19740"],
+                vec!["&for=metropolitan%20statistical%20area/micropolitan%20statistical%20area:*"],
             ),
         ];
         for (target, ids, expected) in cases {
@@ -396,11 +427,11 @@ mod tests {
         let value = |name: &str, value: &str| AcsValue::new(name.to_string(), value.into());
         let rows = vec![
             (
-                Geoid::try_from("08031000100").unwrap(),
+                "08031000100".parse().unwrap(),
                 vec![value("NAME", "selected"), value("B01001_001E", "10")],
             ),
             (
-                Geoid::try_from("08031000200").unwrap(),
+                "08031000200".parse().unwrap(),
                 vec![value("NAME", "excluded")],
             ),
         ];
@@ -410,7 +441,7 @@ mod tests {
         assert!(result
             .join_dataset
             .iter()
-            .all(|row| row.geoid == Geoid::try_from("08031000100").unwrap()));
+            .all(|row| row.geoid == "08031000100".parse::<GeoIdentifier>().unwrap()));
         assert_eq!(result.join_dataset[0].acs_value.value, "selected");
         assert_eq!(result.join_dataset[1].acs_value.value, "10");
         assert!(result.join_errors.is_empty());
@@ -440,7 +471,7 @@ mod tests {
             .unwrap()
             .to_string()
             .contains("require an output resolution"));
-        params.output_resolution = Some(GeoidType::Block);
+        params.output_resolution = Some(GeoIdentifierType::Block);
         assert!(run_region(&params)
             .await
             .err()

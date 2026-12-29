@@ -1,7 +1,7 @@
 use crate::error::{bamcensus_err_to_py, lehd_err_to_py};
 use crate::py_args::{
-    get_comma_separated, get_opt_bool, get_opt_string, get_opt_string_deserializable,
-    get_output_resolution, get_region_filter, get_retry_client, insert_tiger_attributes,
+    get_comma_separated, get_lodes_output_resolution, get_opt_bool, get_opt_string,
+    get_opt_string_deserializable, get_region_filter, get_retry_client, insert_tiger_attributes,
 };
 use bamcensus::app::lodes_tiger;
 use bamcensus::model::od_join::OdJoin;
@@ -40,7 +40,7 @@ pub fn run_wac_tiger_python<'a>(
     let region = get_region_filter(kwds)?;
     let wac_segments =
         get_comma_separated("wac_segments", kwds)?.unwrap_or_else(|| vec![WacSegment::default()]);
-    let wildcard = get_output_resolution(kwds)?;
+    let wildcard = get_lodes_output_resolution(kwds)?;
     let fallback_policy = match get_opt_string("fallback_policy", kwds)? {
         Some(policy_str) => FallbackPolicy::from_str(&policy_str).map_err(lehd_err_to_py)?,
         None => FallbackPolicy::FailAlways,
@@ -129,7 +129,7 @@ pub fn run_rac_tiger_python<'a>(
         None => get_comma_separated("wac_segments", kwds)?
             .unwrap_or_else(|| vec![WacSegment::default()]),
     };
-    let wildcard = get_output_resolution(kwds)?;
+    let wildcard = get_lodes_output_resolution(kwds)?;
     let fallback_policy = match get_opt_string("fallback_policy", kwds)? {
         Some(policy_str) => FallbackPolicy::from_str(&policy_str).map_err(lehd_err_to_py)?,
         None => FallbackPolicy::FailAlways,
@@ -220,7 +220,7 @@ pub fn run_od_tiger_python<'a>(
     let od_segments =
         get_comma_separated("od_segments", kwds)?.unwrap_or_else(|| vec![OdJobSegment::default()]);
     let od_join: OdJoin = get_opt_string_deserializable("join", kwds)?.unwrap_or_default();
-    let wildcard = get_output_resolution(kwds)?;
+    let wildcard = get_lodes_output_resolution(kwds)?;
     let fallback_policy = match get_opt_string("fallback_policy", kwds)? {
         Some(policy_str) => FallbackPolicy::from_str(&policy_str).map_err(lehd_err_to_py)?,
         None => FallbackPolicy::FailAlways,

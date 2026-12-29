@@ -1,4 +1,5 @@
-use bamcensus_core::{CoreError, GeoidError, SpatialError};
+use bamcensus_core::model::identifier::GeoIdentifierType;
+use bamcensus_core::{CoreError, GeoIdentifierError, GeoidError, SpatialError};
 use thiserror::Error;
 
 /// Errors arising from TIGER/Line downloads, shapefile/archive parsing, and spatial resolution.
@@ -11,10 +12,19 @@ pub enum TigerError {
     Geoid(#[from] GeoidError),
 
     #[error(transparent)]
+    GeoIdentifier(#[from] GeoIdentifierError),
+
+    #[error(transparent)]
     Spatial(#[from] SpatialError),
 
     #[error("unsupported TIGER year {year}")]
     UnsupportedYear { year: u64 },
+
+    #[error("unsupported TIGER geography '{identifier_type}' for year {year}")]
+    UnsupportedGeography {
+        year: u64,
+        identifier_type: GeoIdentifierType,
+    },
 
     #[error("HTTP error retrieving TIGER archive {uri}: {source}")]
     HttpMiddleware {

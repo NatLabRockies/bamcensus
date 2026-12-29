@@ -156,7 +156,7 @@ async fn mock_client() -> (RetryClient, tokio::task::JoinHandle<()>) {
 fn query(state: &str, year: u64) -> LodesQuery {
     LodesDataset::default()
         .with_year(year)
-        .create_query(&Geoid::try_from(state).unwrap())
+        .create_query(&state.parse().unwrap())
         .unwrap()
 }
 
@@ -364,7 +364,7 @@ async fn rac_and_od_reject_non_lodes8_and_download_and_aggregate_lodes8() {
         }
     });
 
-    let co = Geoid::try_from("08").unwrap();
+    let co: Geoid = "08".parse().unwrap();
     let lodes7_rac = LodesDataset::RAC {
         edition: LodesEdition::Lodes7,
         job_type: LodesJobType::JT00,
@@ -431,11 +431,8 @@ async fn rac_and_od_reject_non_lodes8_and_download_and_aggregate_lodes8() {
     .unwrap();
     assert_eq!(od_res.selected_years["08"], 2020);
     assert_eq!(od_res.rows.len(), 1);
-    assert_eq!(od_res.rows[0].origin, Geoid::try_from("08059").unwrap());
-    assert_eq!(
-        od_res.rows[0].destination,
-        Geoid::try_from("08031").unwrap()
-    );
+    assert_eq!(od_res.rows[0].origin, "08059".parse().unwrap());
+    assert_eq!(od_res.rows[0].destination, "08031".parse().unwrap());
     assert_eq!(od_res.rows[0].values[0].value, 12.0);
     server.abort();
 }
@@ -475,7 +472,7 @@ async fn strict_checksum_policy_requires_sha256_and_rejects_lodes7() {
         segment: WorkplaceSegment::S000,
         year: 2016,
     }
-    .create_query(&Geoid::try_from("08").unwrap())
+    .create_query(&"08".parse().unwrap())
     .unwrap();
     let err = run_wac_with_options(
         &client,

@@ -2,7 +2,9 @@ use crate::error::TigerError;
 use crate::model::{TigerAttributes, TigerResource, TigerResourceBuilder};
 use crate::ops::tiger_api::read_resource;
 use bamcensus_core::error::SpatialError;
-use bamcensus_core::model::identifier::{fips, Geoid, GeoidType, HasGeoidString};
+use bamcensus_core::model::identifier::{
+    fips, GeoIdentifier, GeoIdentifierType, Geoid, GeoidType, HasGeoIdentifierString,
+};
 use bamcensus_core::model::spatial::{RegionFilter, SpatialPredicate};
 use bamcensus_core::ops::http::RetryClient;
 use futures::{stream, StreamExt, TryStreamExt};
@@ -15,16 +17,16 @@ use std::num::NonZeroUsize;
 /// Default maximum number of concurrent TIGER/Line archive downloads.
 pub const DEFAULT_MAX_CONCURRENCY: NonZeroUsize = NonZeroUsize::MIN.saturating_add(7);
 
-/// Geometries selected at the requested level and conservative parent GEOIDs
+/// Geometries selected at the requested level and conservative parent identifiers
 /// suitable for broader data queries.
 pub struct ResolvedRegion {
-    pub matched_geometries: Vec<(Geoid, Geometry<f64>)>,
-    pub parent_geoids: Vec<Geoid>,
-    /// Optional TIGER/Line DBF attributes keyed by GEOID when `keep_tiger_fields` is enabled.
-    pub matched_attributes: HashMap<Geoid, TigerAttributes>,
+    pub matched_geometries: Vec<(GeoIdentifier, Geometry<f64>)>,
+    pub parent_geoids: Vec<GeoIdentifier>,
+    /// Optional TIGER/Line DBF attributes keyed by identifier when `keep_tiger_fields` is enabled.
+    pub matched_attributes: HashMap<GeoIdentifier, TigerAttributes>,
 }
 
-/// Resolve a polygon to TIGER geometries and GEOIDs for the builder's vintage.
+/// Resolve a polygon to TIGER geometries and identifiers for the builder's vintage.
 ///
 /// The calculation is planar in longitude/latitude coordinates, including
 /// area fractions; it is not an equal-area or geodesic calculation. Inputs
@@ -37,7 +39,7 @@ pub async fn resolve_polygon(
     client: &RetryClient,
     builder: &TigerResourceBuilder,
     query_geom: &Geometry<f64>,
-    target_type: GeoidType,
+    target_type: GeoIdentifierType,
     predicate: SpatialPredicate,
     max_concurrency: Option<NonZeroUsize>,
 ) -> Result<ResolvedRegion, TigerError> {
@@ -53,13 +55,13 @@ pub async fn resolve_polygon(
     .await
 }
 
-/// Resolve a polygon to TIGER geometries and GEOIDs for the builder's vintage,
+/// Resolve a polygon to TIGER geometries and identifiers for the builder's vintage,
 /// optionally retaining all DBF attributes on matched target geometries.
 pub async fn resolve_polygon_with_options(
     client: &RetryClient,
     builder: &TigerResourceBuilder,
     query_geom: &Geometry<f64>,
-    target_type: GeoidType,
+    target_type: GeoIdentifierType,
     predicate: SpatialPredicate,
     max_concurrency: Option<NonZeroUsize>,
     keep_tiger_fields: bool,
@@ -85,9 +87,26 @@ pub async fn resolve_polygon_with_options(
     }
     let bounds = query.bounding_rect().ok_or(SpatialError::EmptyGeometry)?;
 
+    if let Some(national_dummy) = national_dummy_identifier(target_type) {
+        let resource = builder.create_resource(&national_dummy)?;
+        let rows = load_resources(
+            client,
+            vec![resource],
+            &query,
+            bounds,
+            Some(predicate),
+            max_concurrency,
+            keep_tiger_fields,
+        )
+        .await?;
+        return Ok(result_from_matches(rows));
+    }
+
+    let target_geoid_type = GeoidType::try_from(target_type)?;
+
     let states = if matches!(builder, TigerResourceBuilder::Tiger2010)
-        || target_type == GeoidType::Place
-        || target_type == GeoidType::State
+        || target_geoid_type == GeoidType::Place
+        || target_geoid_type == GeoidType::State
     {
         let all_states = if matches!(builder, TigerResourceBuilder::Tiger2010) {
             let mut states = Geoid::all_states();
@@ -97,7 +116,7 @@ pub async fn resolve_polygon_with_options(
             vec![Geoid::State(fips::State(1))]
         };
         let resources = resources_for(builder, GeoidType::State, &all_states)?;
-        let mode = if target_type == GeoidType::State {
+        let mode = if target_geoid_type == GeoidType::State {
             Some(predicate)
         } else {
             None
@@ -112,16 +131,18 @@ pub async fn resolve_polygon_with_options(
             mode.is_some() && keep_tiger_fields,
         )
         .await?;
-        if target_type == GeoidType::State {
+        if target_geoid_type == GeoidType::State {
             return Ok(result_from_matches(rows));
         }
-        rows.into_iter().map(|(geoid, _, _)| geoid).collect()
+        rows.into_iter()
+            .filter_map(|(id, _, _)| id.into_geoid())
+            .collect()
     } else {
         Vec::new()
     };
 
-    if target_type == GeoidType::Place {
-        let resources = resources_for(builder, target_type, &states)?;
+    if target_geoid_type == GeoidType::Place {
+        let resources = resources_for(builder, target_geoid_type, &states)?;
         let rows = load_resources(
             client,
             resources,
@@ -132,7 +153,8 @@ pub async fn resolve_polygon_with_options(
             keep_tiger_fields,
         )
         .await?;
-        return Ok(result_with_parents(rows, states));
+        let parents = states.into_iter().map(GeoIdentifier::from).collect();
+        return Ok(result_with_parents(rows, parents));
     }
 
     let county_scopes = if matches!(builder, TigerResourceBuilder::Tiger2010) {
@@ -141,7 +163,7 @@ pub async fn resolve_polygon_with_options(
         vec![Geoid::State(fips::State(1))]
     };
     let resources = resources_for(builder, GeoidType::County, &county_scopes)?;
-    let mode = if target_type == GeoidType::County {
+    let mode = if target_geoid_type == GeoidType::County {
         Some(predicate)
     } else {
         None
@@ -156,12 +178,15 @@ pub async fn resolve_polygon_with_options(
         mode.is_some() && keep_tiger_fields,
     )
     .await?;
-    if target_type == GeoidType::County {
+    if target_geoid_type == GeoidType::County {
         return Ok(result_from_matches(counties));
     }
-    let parent_geoids: Vec<_> = counties.into_iter().map(|(geoid, _, _)| geoid).collect();
+    let parent_geoids: Vec<_> = counties
+        .into_iter()
+        .filter_map(|(id, _, _)| id.into_geoid())
+        .collect();
 
-    let resources = resources_for(builder, target_type, &parent_geoids)?;
+    let resources = resources_for(builder, target_geoid_type, &parent_geoids)?;
     let rows = load_resources(
         client,
         resources,
@@ -172,18 +197,29 @@ pub async fn resolve_polygon_with_options(
         keep_tiger_fields,
     )
     .await?;
-    Ok(result_with_parents(rows, parent_geoids))
+    let parents = parent_geoids.into_iter().map(GeoIdentifier::from).collect();
+    Ok(result_with_parents(rows, parents))
 }
 
-/// Resolve a polygon to GEOIDs without returning their geometries.
+fn national_dummy_identifier(target_type: GeoIdentifierType) -> Option<GeoIdentifier> {
+    match target_type {
+        GeoIdentifierType::UrbanArea => Some(GeoIdentifier::UrbanArea(fips::UrbanArea(0))),
+        GeoIdentifierType::Cbsa => Some(GeoIdentifier::Cbsa(fips::Cbsa(0))),
+        GeoIdentifierType::Csa => Some(GeoIdentifier::Csa(fips::Csa(0))),
+        GeoIdentifierType::Zcta => Some(GeoIdentifier::Zcta(fips::ZipCodeTabulationArea(0))),
+        _ => None,
+    }
+}
+
+/// Resolve a polygon to geographic identifiers without returning their geometries.
 pub async fn resolve_geoids(
     client: &RetryClient,
     builder: &TigerResourceBuilder,
     query_geom: &Geometry<f64>,
-    target_type: GeoidType,
+    target_type: GeoIdentifierType,
     predicate: SpatialPredicate,
     max_concurrency: Option<NonZeroUsize>,
-) -> Result<Vec<Geoid>, TigerError> {
+) -> Result<Vec<GeoIdentifier>, TigerError> {
     Ok(resolve_polygon(
         client,
         builder,
@@ -199,14 +235,17 @@ pub async fn resolve_geoids(
     .collect())
 }
 
-type LoadedResourceRow = (Geoid, Geometry<f64>, Option<TigerAttributes>);
+type LoadedResourceRow = (GeoIdentifier, Geometry<f64>, Option<TigerAttributes>);
 
 fn result_from_matches(rows: Vec<LoadedResourceRow>) -> ResolvedRegion {
     let parent_geoids = rows.iter().map(|(geoid, _, _)| geoid.clone()).collect();
     result_with_parents(rows, parent_geoids)
 }
 
-fn result_with_parents(rows: Vec<LoadedResourceRow>, parent_geoids: Vec<Geoid>) -> ResolvedRegion {
+fn result_with_parents(
+    rows: Vec<LoadedResourceRow>,
+    parent_geoids: Vec<GeoIdentifier>,
+) -> ResolvedRegion {
     let mut matched_geometries = Vec::with_capacity(rows.len());
     let mut matched_attributes = HashMap::new();
     for (geoid, geometry, attrs) in rows {
@@ -252,7 +291,7 @@ fn resources_for(
                 fips::Block("0000".to_string()),
             ),
         };
-        resources.insert(builder.create_resource(&child)?);
+        resources.insert(builder.create_resource(&GeoIdentifier::from(child))?);
     }
     let mut resources: Vec<_> = resources.into_iter().collect();
     resources.sort_by(|a, b| a.uri.cmp(&b.uri));
@@ -301,7 +340,7 @@ async fn load_resources(
     .try_collect::<Vec<_>>()
     .await?;
     let mut rows: Vec<_> = rows.into_iter().flatten().collect();
-    rows.sort_by_key(|(geoid, _, _)| geoid.geoid_string());
+    rows.sort_by_key(|(geoid, _, _)| geoid.geo_identifier_string());
     Ok(rows)
 }
 
@@ -377,10 +416,7 @@ mod tests {
 
     #[test]
     fn resource_scopes_follow_vintage_and_deduplicate() {
-        let counties = vec![
-            Geoid::try_from("08031").unwrap(),
-            Geoid::try_from("08059").unwrap(),
-        ];
+        let counties: Vec<Geoid> = vec!["08031".parse().unwrap(), "08059".parse().unwrap()];
         let old = TigerResourceBuilder::new(2010).unwrap();
         let new = TigerResourceBuilder::new(2020).unwrap();
         let old_subdivisions =

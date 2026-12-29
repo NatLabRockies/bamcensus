@@ -1,10 +1,10 @@
 use super::SpatialPredicate;
 use crate::error::SpatialError;
-use crate::model::identifier::{Geoid, StateCode};
+use crate::model::identifier::{GeoIdentifier, StateCode};
 use geo_types::{Geometry, MultiPolygon, Polygon, Rect};
 use serde::{Deserialize, Serialize};
 
-/// A selection of explicit GEOIDs or a geographic query region.
+/// A selection of explicit geographic identifiers or a geographic query region.
 ///
 /// Geometry coordinates must be longitude/latitude in EPSG:4269 or EPSG:4326.
 /// Call [`Self::validate`] on directly constructed or deserialized values before use.
@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub enum RegionFilter {
     /// Explicit geographic identifiers.
-    Geoids(Vec<Geoid>),
+    GeoIdentifiers(Vec<GeoIdentifier>),
     /// Select geometries using a polygonal region and a spatial predicate.
     Geometry {
         #[cfg_attr(feature = "schemars", schemars(with = "serde_json::Value"))]
@@ -24,7 +24,12 @@ pub enum RegionFilter {
 impl RegionFilter {
     /// Create a national region filter covering all 50 US states and the District of Columbia.
     pub fn national() -> Self {
-        Self::Geoids(StateCode::all_state_geoids())
+        Self::GeoIdentifiers(
+            StateCode::all_state_geoids()
+                .into_iter()
+                .map(GeoIdentifier::from)
+                .collect(),
+        )
     }
 
     /// Create a polygonal region filter from a longitude/latitude bounding box (`Rect<f64>`).
@@ -95,7 +100,7 @@ impl RegionFilter {
     /// This checks neither CRS metadata nor polygon topology.
     pub fn validate(&self) -> Result<(), SpatialError> {
         match self {
-            Self::Geoids(_) => Ok(()),
+            Self::GeoIdentifiers(_) => Ok(()),
             Self::Geometry {
                 geometry,
                 predicate,
@@ -177,7 +182,7 @@ mod tests {
         .unwrap();
         for value in [
             region,
-            RegionFilter::Geoids(vec![Geoid::try_from("08").unwrap()]),
+            RegionFilter::GeoIdentifiers(vec!["08".parse().unwrap()]),
         ] {
             let json = serde_json::to_string(&value).unwrap();
             let decoded: RegionFilter = serde_json::from_str(&json).unwrap();
@@ -240,7 +245,10 @@ mod tests {
     #[test]
     fn constructs_national_and_rect_regions() {
         let national = RegionFilter::national();
-        assert!(matches!(&national, RegionFilter::Geoids(geoids) if geoids.len() == 51));
+        assert!(matches!(
+            &national,
+            RegionFilter::GeoIdentifiers(ids) if ids.len() == 51
+        ));
         national.validate().unwrap();
 
         let rect = Rect::new(coord! { x: -105.5, y: 39.5 }, coord! { x: -104.5, y: 40.5 });

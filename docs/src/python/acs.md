@@ -30,7 +30,7 @@ print(gdf.head())
 | `polygon` | Study area polygon (see [Polygon Inputs](spatial-and-plotting.md); requires `output_resolution`). |
 | `spatial_predicate` | `"intersects"` *(default)*, `"centroid_within"`, `"within"`, or `"area_overlap[:fraction]"`. |
 | `min_overlap` | Overlap fraction in `(0, 1]` for `"area_overlap"`. |
-| `output_resolution` / `wildcard` | Target `GeoidType` (`"state"`, `"county"`, `"county_subdivision"`, `"place"`, `"census_tract"`, `"block_group"`). |
+| `output_resolution` / `wildcard` | Target `GeoIdentifierType` (`"state"`, `"county"`, `"county_subdivision"`, `"place"`, `"census_tract"`, `"block_group"`, `"urban_area"`, `"cbsa"`, `"csa"`, `"zcta"`). |
 | `acs_query` / `variables` | Variable names as a comma-separated string or iterable. |
 | `acs_type` | `"five_year"` *(default)* or `"one_year"`. |
 | `acs_token` / `acs_api_token` | Census API token (defaults to `CENSUS_API_TOKEN` env var). |

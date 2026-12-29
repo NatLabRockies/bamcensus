@@ -2,8 +2,7 @@ use crate::error::{BamcensusError, JoinError};
 use crate::model::lodes_od_tiger_row::LodesOdTigerRow;
 use crate::model::lodes_wac_tiger_row::LodesWacTigerRow;
 use crate::model::od_join::OdJoin;
-use bamcensus_core::model::identifier::Geoid;
-use bamcensus_core::model::identifier::GeoidType;
+use bamcensus_core::model::identifier::{GeoIdentifier, Geoid, GeoidType};
 use bamcensus_core::model::spatial::RegionFilter;
 use bamcensus_core::ops::http::RetryClient;
 use bamcensus_lehd::api::lodes_api;
@@ -80,7 +79,7 @@ pub struct LodesOdTigerResponse {
 /// use bamcensus_core::model::identifier::Geoid;
 /// use bamcensus_core::model::identifier::GeoidType;
 ///
-/// let geoids = vec![Geoid::try_from("08").unwrap()];
+/// let geoids = vec!["08".parse().unwrap()];
 /// let wildcard = Some(GeoidType::County);
 /// let wac_segments = vec![WacSegment::C000];
 /// let dataset = LodesDataset::WAC {
@@ -255,17 +254,28 @@ pub async fn run_with_checksum_policy(
     // execute TIGER/Lines downloads selecting a data vintage based on the LODES edition chosen
     let tiger_year = dataset.tiger_year();
     let tiger_uri_builder = TigerResourceBuilder::new(tiger_year)?;
-    let lodes_geoids = &lodes_filtered.iter().map(|(geoid, _)| geoid).collect_vec();
-    let tiger_response =
-        tiger_api::run_with_options(client, &tiger_uri_builder, lodes_geoids, keep_tiger_fields)
-            .await?;
+    let lodes_geoids = lodes_filtered
+        .iter()
+        .map(|(geoid, _)| GeoIdentifier::from(geoid.clone()))
+        .collect_vec();
+    let lodes_geoid_refs = lodes_geoids.iter().collect_vec();
+    let tiger_response = tiger_api::run_with_options(
+        client,
+        &tiger_uri_builder,
+        &lodes_geoid_refs,
+        keep_tiger_fields,
+    )
+    .await?;
 
     type NestedResult = (Vec<Vec<TigerFeature>>, Vec<TigerError>);
     let (tiger_features_nested, tiger_errors): NestedResult =
         tiger_response.into_iter().partition_result();
 
     finish_feature_response(
-        lodes_filtered,
+        lodes_filtered
+            .into_iter()
+            .map(|(g, v)| (GeoIdentifier::from(g), v))
+            .collect(),
         tiger_features_nested,
         tiger_errors,
         lodes_response.selected_years,
@@ -362,12 +372,16 @@ pub async fn run_region_with_checksum_policy(
         predicate,
     } = region
     else {
-        let RegionFilter::Geoids(geoids) = region else {
+        let RegionFilter::GeoIdentifiers(identifiers) = region else {
             unreachable!()
         };
+        let geoids = identifiers
+            .iter()
+            .map(|id| Geoid::try_from(id.clone()))
+            .collect::<Result<Vec<_>, _>>()?;
         return run_with_checksum_policy(
             client,
-            geoids,
+            &geoids,
             agg_geoid_type,
             wac_segments,
             dataset,
@@ -409,13 +423,18 @@ pub async fn run_region_with_checksum_policy(
         client,
         &builder,
         geometry,
-        target,
+        target.into(),
         *predicate,
         None,
         keep_tiger_fields,
     )
     .await?;
-    let (queries, tiger_errors) = spatial_lodes_queries(dataset, &resolved.matched_geometries);
+    let matched_geoids: Vec<(Geoid, Geometry<f64>)> = resolved
+        .matched_geometries
+        .iter()
+        .filter_map(|(id, geom)| id.as_geoid().map(|g| (g.clone(), geom.clone())))
+        .collect();
+    let (queries, tiger_errors) = spatial_lodes_queries(dataset, &matched_geoids);
     if queries.is_empty() {
         return finish_feature_response(Vec::new(), Vec::new(), tiger_errors, BTreeMap::new());
     }
@@ -445,7 +464,11 @@ pub async fn run_region_with_checksum_policy(
         }
         LodesDataset::OD { .. } => unreachable!(),
     };
-    let rows = crate::ops::join::filter_to_geometries(response.rows, &resolved.matched_geometries);
+    let rows: Vec<(GeoIdentifier, Vec<_>)> =
+        crate::ops::join::filter_to_geometries(response.rows, &matched_geoids)
+            .into_iter()
+            .map(|(g, v)| (GeoIdentifier::from(g), v))
+            .collect();
     let features = resolved
         .matched_geometries
         .into_iter()
@@ -587,7 +610,10 @@ pub async fn run_od_with_checksum_policy(
     .await?;
 
     let od_filtered = filter_od_rows_by_geoids(lodes_response.rows, &filter_geoids, od_join);
-    let join_geoids = collect_od_join_geoids(&od_filtered, od_join);
+    let join_geoids = collect_od_join_geoids(&od_filtered, od_join)
+        .into_iter()
+        .map(GeoIdentifier::from)
+        .collect_vec();
     let join_geoid_refs = join_geoids.iter().collect_vec();
 
     let tiger_uri_builder = TigerResourceBuilder::new(dataset.tiger_year())?;
@@ -710,12 +736,16 @@ pub async fn run_od_region_with_checksum_policy(
         predicate,
     } = region
     else {
-        let RegionFilter::Geoids(geoids) = region else {
+        let RegionFilter::GeoIdentifiers(identifiers) = region else {
             unreachable!()
         };
+        let geoids = identifiers
+            .iter()
+            .map(|id| Geoid::try_from(id.clone()))
+            .collect::<Result<Vec<_>, _>>()?;
         return run_od_with_checksum_policy(
             client,
-            geoids,
+            &geoids,
             agg_geoid_type,
             od_segments,
             dataset,
@@ -745,13 +775,18 @@ pub async fn run_od_region_with_checksum_policy(
         client,
         &builder,
         geometry,
-        target,
+        target.into(),
         *predicate,
         None,
         keep_tiger_fields,
     )
     .await?;
-    let (queries, mut tiger_errors) = spatial_lodes_queries(dataset, &resolved.matched_geometries);
+    let matched_geoids: Vec<(Geoid, Geometry<f64>)> = resolved
+        .matched_geometries
+        .iter()
+        .filter_map(|(id, geom)| id.as_geoid().map(|g| (g.clone(), geom.clone())))
+        .collect();
+    let (queries, mut tiger_errors) = spatial_lodes_queries(dataset, &matched_geoids);
     if queries.is_empty() {
         return Ok(LodesOdTigerResponse {
             join_dataset: Vec::new(),
@@ -771,8 +806,7 @@ pub async fn run_od_region_with_checksum_policy(
     )
     .await?;
 
-    let matched_set: HashSet<Geoid> = resolved
-        .matched_geometries
+    let matched_set: HashSet<Geoid> = matched_geoids
         .iter()
         .map(|(geoid, _)| geoid.clone())
         .collect();
@@ -793,9 +827,10 @@ pub async fn run_od_region_with_checksum_policy(
 
     // For `OdJoin::Both`, an endpoint outside the polygon may still be needed.
     if od_join == OdJoin::Both {
-        let missing_geoids: Vec<Geoid> = collect_od_join_geoids(&od_filtered, od_join)
+        let missing_geoids: Vec<GeoIdentifier> = collect_od_join_geoids(&od_filtered, od_join)
             .into_iter()
             .filter(|g| !matched_set.contains(g))
+            .map(GeoIdentifier::from)
             .collect();
         if !missing_geoids.is_empty() {
             let missing_refs = missing_geoids.iter().collect_vec();
@@ -938,18 +973,22 @@ fn finish_response(
             group
                 .into_iter()
                 .map(|(geoid, geometry)| TigerFeature {
-                    geoid,
+                    geoid: GeoIdentifier::from(geoid),
                     geometry,
                     attributes: None,
                 })
                 .collect()
         })
         .collect();
-    finish_feature_response(lodes_filtered, features, tiger_errors, selected_years)
+    let lodes_ids = lodes_filtered
+        .into_iter()
+        .map(|(g, v)| (GeoIdentifier::from(g), v))
+        .collect();
+    finish_feature_response(lodes_ids, features, tiger_errors, selected_years)
 }
 
 fn finish_feature_response(
-    lodes_filtered: Vec<(Geoid, Vec<WacValue>)>,
+    lodes_filtered: Vec<(GeoIdentifier, Vec<WacValue>)>,
     tiger_features_nested: Vec<Vec<TigerFeature>>,
     tiger_errors: Vec<TigerError>,
     selected_years: BTreeMap<String, u64>,
@@ -958,12 +997,16 @@ fn finish_feature_response(
         crate::ops::join::dataset_with_features(lodes_filtered, tiger_features_nested)?;
     let output_dataset = join_dataset
         .into_iter()
-        .flat_map(|(geoid, geometry, tiger_attributes, lodes_values)| {
-            lodes_values.into_iter().map(move |lodes_value| {
+        .map(|(id, geometry, tiger_attributes, lodes_values)| {
+            let geoid = Geoid::try_from(id)?;
+            Ok(lodes_values.into_iter().map(move |lodes_value| {
                 LodesWacTigerRow::new(geoid.clone(), lodes_value, geometry.clone())
                     .with_tiger_attributes(tiger_attributes.clone())
-            })
+            }))
         })
+        .collect::<Result<Vec<_>, BamcensusError>>()?
+        .into_iter()
+        .flatten()
         .collect_vec();
 
     let result = LodesTigerResponse {
@@ -1006,9 +1049,9 @@ mod tests {
     #[test]
     fn polygon_queries_deduplicate_states_and_report_unsupported_territories() {
         let geometries = vec![
-            (Geoid::try_from("08031000100").unwrap(), geometry()),
-            (Geoid::try_from("08059000100").unwrap(), geometry()),
-            (Geoid::try_from("72001000100").unwrap(), geometry()),
+            ("08031000100".parse().unwrap(), geometry()),
+            ("08059000100".parse().unwrap(), geometry()),
+            ("72001000100".parse().unwrap(), geometry()),
         ];
         let (queries, errors) = spatial_lodes_queries(&LodesDataset::default(), &geometries);
         assert_eq!(queries.len(), 1);
@@ -1021,9 +1064,9 @@ mod tests {
     fn polygon_filter_selects_whole_aggregated_geographies() {
         let value = |n| vec![WacValue::new(WacSegment::C000, n)];
         let rows = vec![
-            (Geoid::try_from("080310001001001").unwrap(), value(10.0)),
-            (Geoid::try_from("080310001001002").unwrap(), value(20.0)),
-            (Geoid::try_from("080310002001001").unwrap(), value(50.0)),
+            ("080310001001001".parse().unwrap(), value(10.0)),
+            ("080310001001002".parse().unwrap(), value(20.0)),
+            ("080310002001001".parse().unwrap(), value(50.0)),
         ];
         let aggregated = bamcensus_lehd::ops::lodes_agg::aggregate_lodes_wac(
             &rows,
@@ -1031,7 +1074,7 @@ mod tests {
             NumericAggregation::Sum,
         )
         .unwrap();
-        let geometries = vec![(Geoid::try_from("08031000100").unwrap(), geometry())];
+        let geometries = vec![("08031000100".parse().unwrap(), geometry())];
         let selected = crate::ops::join::filter_to_geometries(aggregated, &geometries);
         let selected_years = BTreeMap::from([("08".to_string(), 2019)]);
         let result =
@@ -1107,9 +1150,9 @@ mod tests {
         use bamcensus_lehd::model::OdValue;
         use bamcensus_tiger::model::{TigerAttributes, TigerFieldValue};
 
-        let denver = Geoid::try_from("08031").unwrap();
-        let jeffco = Geoid::try_from("08059").unwrap();
-        let adams = Geoid::try_from("08001").unwrap();
+        let denver: Geoid = "08031".parse().unwrap();
+        let jeffco: Geoid = "08059".parse().unwrap();
+        let adams: Geoid = "08001".parse().unwrap();
         let records = vec![
             OdRecord::new(
                 jeffco.clone(),
@@ -1157,12 +1200,12 @@ mod tests {
         );
         let features = vec![
             TigerFeature {
-                geoid: denver.clone(),
+                geoid: GeoIdentifier::from(denver.clone()),
                 geometry: geometry(),
                 attributes: Some(attrs.clone()),
             },
             TigerFeature {
-                geoid: jeffco.clone(),
+                geoid: GeoIdentifier::from(jeffco.clone()),
                 geometry: geometry(),
                 attributes: Some(attrs),
             },
@@ -1178,7 +1221,7 @@ mod tests {
         assert_eq!(join_errors.len(), 1);
         assert!(matches!(
             &join_errors[0],
-            JoinError::MissingGeometry { geoid, .. } if *geoid == adams
+            JoinError::MissingGeometry { geoid, .. } if *geoid == GeoIdentifier::from(adams)
         ));
     }
 }
