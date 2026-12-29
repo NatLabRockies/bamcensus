@@ -498,17 +498,17 @@ mod tests {
         assert_eq!(id, GeoIdentifier::UrbanArea(fips::UrbanArea(23527)));
         assert_eq!(vals.len(), 2);
 
-        let exact_cbsa = AcsGeoidQuery::new(
-            Some(GeoIdentifier::Cbsa(fips::Cbsa(19740))),
-            None,
-        )?;
+        let exact_cbsa = AcsGeoidQuery::new(Some(GeoIdentifier::Cbsa(fips::Cbsa(19740))), None)?;
         assert_eq!(
             exact_cbsa.to_query_key(),
             "&for=metropolitan%20statistical%20area/micropolitan%20statistical%20area:19740"
         );
 
         let csa_query = AcsGeoidQuery::new(None, Some(GeoIdentifierType::Csa))?;
-        assert_eq!(csa_query.to_query_key(), "&for=combined%20statistical%20area:*");
+        assert_eq!(
+            csa_query.to_query_key(),
+            "&for=combined%20statistical%20area:*"
+        );
 
         let zcta_query = AcsGeoidQuery::new(None, Some(GeoIdentifierType::Zcta))?;
         assert_eq!(

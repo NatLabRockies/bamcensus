@@ -120,7 +120,11 @@ pub(crate) async fn read_resource<T, F>(
     select: F,
 ) -> Result<Vec<T>, TigerError>
 where
-    F: FnMut(GeoIdentifier, Geometry<f64>, Option<TigerAttributes>) -> Result<Option<T>, TigerError>,
+    F: FnMut(
+        GeoIdentifier,
+        Geometry<f64>,
+        Option<TigerAttributes>,
+    ) -> Result<Option<T>, TigerError>,
 {
     let file = get_or_download_tiger_zip(client, &resource.uri).await?;
     let mut archive = ZipArchive::new(file).map_err(|source| TigerError::Zip {
@@ -411,7 +415,11 @@ impl<T, F> PropertyProcessor for TigerFeatureCollector<T, F> {
 
 impl<T, F> FeatureProcessor for TigerFeatureCollector<T, F>
 where
-    F: FnMut(GeoIdentifier, Geometry<f64>, Option<TigerAttributes>) -> Result<Option<T>, TigerError>,
+    F: FnMut(
+        GeoIdentifier,
+        Geometry<f64>,
+        Option<TigerAttributes>,
+    ) -> Result<Option<T>, TigerError>,
 {
     fn feature_begin(&mut self, _idx: u64) -> geozero::error::Result<()> {
         let _ = self.geo_writer.take_geometry();

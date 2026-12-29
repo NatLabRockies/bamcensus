@@ -453,7 +453,9 @@ mod tests {
         let region = wac
             .region
             .to_region_filter(
-                wac.output_resolution.or(Some(GeoidType::Block)).map(Into::into),
+                wac.output_resolution
+                    .or(Some(GeoidType::Block))
+                    .map(Into::into),
                 true,
             )
             .unwrap();

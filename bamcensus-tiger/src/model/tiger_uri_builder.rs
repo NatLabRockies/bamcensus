@@ -121,7 +121,10 @@ impl TigerResourceBuilder {
                             identifier_type: id_type,
                         });
                     }
-                    (TigerResourceBuilder::Tiger2010Format { year }, GeoIdentifierType::UrbanArea) => {
+                    (
+                        TigerResourceBuilder::Tiger2010Format { year },
+                        GeoIdentifierType::UrbanArea,
+                    ) => {
                         format!("UAC/tl_{year}_us_uac10.zip")
                     }
                     (TigerResourceBuilder::Tiger2010Format { year }, GeoIdentifierType::Cbsa) => {
@@ -133,7 +136,10 @@ impl TigerResourceBuilder {
                     (TigerResourceBuilder::Tiger2010Format { year }, GeoIdentifierType::Zcta) => {
                         format!("ZCTA5/tl_{year}_us_zcta510.zip")
                     }
-                    (TigerResourceBuilder::Tiger2020Format { year }, GeoIdentifierType::UrbanArea) => {
+                    (
+                        TigerResourceBuilder::Tiger2020Format { year },
+                        GeoIdentifierType::UrbanArea,
+                    ) => {
                         if *year >= 2022 {
                             format!("UAC/tl_{year}_us_uac20.zip")
                         } else {

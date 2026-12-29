@@ -117,7 +117,9 @@ pub enum GeoIdentifierError {
         values: String,
     },
 
-    #[error("raw identifier value should be a string wrapping an integer, found '{value}': {source}")]
+    #[error(
+        "raw identifier value should be a string wrapping an integer, found '{value}': {source}"
+    )]
     InvalidNumericComponent {
         value: String,
         #[source]

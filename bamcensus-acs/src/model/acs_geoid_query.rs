@@ -146,11 +146,9 @@ impl AcsGeoidQuery {
                     "cannot append a 'CensusTract' wildcard to a Place Geoid",
                 )))
             }
-            (Some(GI::Geoid(G::Place(_, _))), Some(GT::BlockGroup)) => {
-                Err(AcsError::InvalidQuery(String::from(
-                    "cannot append a 'BlockGroup' wildcard to a Place Geoid",
-                )))
-            }
+            (Some(GI::Geoid(G::Place(_, _))), Some(GT::BlockGroup)) => Err(AcsError::InvalidQuery(
+                String::from("cannot append a 'BlockGroup' wildcard to a Place Geoid"),
+            )),
             (Some(GI::Geoid(G::CensusTract(_, _, _))), Some(GT::State)) => {
                 Err(AcsError::InvalidQuery(String::from(
                     "cannot append a 'State' wildcard to a CensusTract Geoid",

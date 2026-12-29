@@ -249,7 +249,9 @@ where
     })
 }
 
-pub fn get_output_resolution(map: Option<&Bound<'_, PyDict>>) -> PyResult<Option<GeoIdentifierType>> {
+pub fn get_output_resolution(
+    map: Option<&Bound<'_, PyDict>>,
+) -> PyResult<Option<GeoIdentifierType>> {
     if let Some(res) = get_opt_string_deserializable("wildcard", map)? {
         return Ok(Some(res));
     }

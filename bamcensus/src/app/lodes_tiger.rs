@@ -259,9 +259,13 @@ pub async fn run_with_checksum_policy(
         .map(|(geoid, _)| GeoIdentifier::from(geoid.clone()))
         .collect_vec();
     let lodes_geoid_refs = lodes_geoids.iter().collect_vec();
-    let tiger_response =
-        tiger_api::run_with_options(client, &tiger_uri_builder, &lodes_geoid_refs, keep_tiger_fields)
-            .await?;
+    let tiger_response = tiger_api::run_with_options(
+        client,
+        &tiger_uri_builder,
+        &lodes_geoid_refs,
+        keep_tiger_fields,
+    )
+    .await?;
 
     type NestedResult = (Vec<Vec<TigerFeature>>, Vec<TigerError>);
     let (tiger_features_nested, tiger_errors): NestedResult =
@@ -802,7 +806,10 @@ pub async fn run_od_region_with_checksum_policy(
     )
     .await?;
 
-    let matched_set: HashSet<Geoid> = matched_geoids.iter().map(|(geoid, _)| geoid.clone()).collect();
+    let matched_set: HashSet<Geoid> = matched_geoids
+        .iter()
+        .map(|(geoid, _)| geoid.clone())
+        .collect();
     let od_filtered = filter_od_rows_by_geoid_set(response.rows, &matched_set, od_join);
 
     let mut features: Vec<TigerFeature> = resolved

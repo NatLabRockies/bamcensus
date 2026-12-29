@@ -156,9 +156,7 @@ impl GeoIdentifierType {
             GeoIdentifierType::UrbanArea => Ok(GeoIdentifier::UrbanArea(fips::UrbanArea(arr[0]))),
             GeoIdentifierType::Cbsa => Ok(GeoIdentifier::Cbsa(fips::Cbsa(arr[0]))),
             GeoIdentifierType::Csa => Ok(GeoIdentifier::Csa(fips::Csa(arr[0]))),
-            GeoIdentifierType::Zcta => {
-                Ok(GeoIdentifier::Zcta(fips::ZipCodeTabulationArea(arr[0])))
-            }
+            GeoIdentifierType::Zcta => Ok(GeoIdentifier::Zcta(fips::ZipCodeTabulationArea(arr[0]))),
             _ => unreachable!("all GeoidType variants handled above"),
         }
     }

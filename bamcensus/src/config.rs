@@ -488,8 +488,12 @@ mod tests {
         let config: AcsTigerConfig =
             serde_json::from_str(r#"{"acs_resolution":"block_group"}"#).unwrap();
         let county = GeoIdentifier::try_from("08001").unwrap();
-        let params = config.to_region_query_params(RegionFilter::GeoIdentifiers(vec![county.clone()]));
-        assert_eq!(params.output_resolution, Some(GeoIdentifierType::BlockGroup));
+        let params =
+            config.to_region_query_params(RegionFilter::GeoIdentifiers(vec![county.clone()]));
+        assert_eq!(
+            params.output_resolution,
+            Some(GeoIdentifierType::BlockGroup)
+        );
         let query = AcsGeoidQuery::new(Some(county), params.output_resolution).unwrap();
         assert_eq!(
             query.to_query_key(),
