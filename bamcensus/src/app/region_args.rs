@@ -108,6 +108,18 @@ impl RegionCliArgs {
             return Ok(RegionFilter::GeoIdentifiers(geoids));
         }
 
+        if matches!(
+            output_resolution,
+            Some(
+                GeoIdentifierType::UrbanArea
+                    | GeoIdentifierType::Cbsa
+                    | GeoIdentifierType::Csa
+                    | GeoIdentifierType::Zcta
+            )
+        ) {
+            return Ok(RegionFilter::GeoIdentifiers(Vec::new()));
+        }
+
         if allow_default_all_states {
             Ok(RegionFilter::national())
         } else {
@@ -197,6 +209,10 @@ mod tests {
 
         let empty_args = RegionCliArgs::default();
         assert!(empty_args.to_region_filter(None, false).is_err());
+        let national_csa = empty_args
+            .to_region_filter(Some(GeoIdentifierType::Csa), false)
+            .unwrap();
+        assert!(matches!(national_csa, RegionFilter::GeoIdentifiers(g) if g.is_empty()));
         let all_states = empty_args.to_region_filter(None, true).unwrap();
         assert!(matches!(all_states, RegionFilter::GeoIdentifiers(g) if g.len() == 51));
     }
