@@ -1,6 +1,6 @@
 use bamcensus_acs::AcsError;
-use bamcensus_core::model::identifier::Geoid;
-use bamcensus_core::{CoreError, GeoidError, SpatialError};
+use bamcensus_core::model::identifier::GeoIdentifier;
+use bamcensus_core::{CoreError, GeoIdentifierError, GeoidError, SpatialError};
 use bamcensus_lehd::LehdError;
 use bamcensus_tiger::TigerError;
 use serde::{Deserialize, Serialize};
@@ -10,7 +10,10 @@ use thiserror::Error;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Error)]
 pub enum JoinError {
     #[error("geometry not found for geoid {geoid}, has {value_count} values from API response")]
-    MissingGeometry { geoid: Geoid, value_count: usize },
+    MissingGeometry {
+        geoid: GeoIdentifier,
+        value_count: usize,
+    },
 }
 
 /// Top-level error type for the `bamcensus` crate and CLI applications.
@@ -21,6 +24,9 @@ pub enum BamcensusError {
 
     #[error(transparent)]
     Geoid(#[from] GeoidError),
+
+    #[error(transparent)]
+    GeoIdentifier(#[from] GeoIdentifierError),
 
     #[error(transparent)]
     Spatial(#[from] SpatialError),

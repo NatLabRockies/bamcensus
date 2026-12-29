@@ -1,7 +1,7 @@
 use crate::error::{BamcensusError, JoinError};
 use crate::model::lodes_od_tiger_row::LodesOdTigerRow;
 use crate::model::od_join::OdJoin;
-use bamcensus_core::model::identifier::Geoid;
+use bamcensus_core::model::identifier::{GeoIdentifier, Geoid};
 use bamcensus_lehd::model::OdRecord;
 use bamcensus_tiger::model::{TigerAttributes, TigerFeature};
 use geo::Geometry;
@@ -9,29 +9,29 @@ use itertools::Itertools;
 use kdam::BarExt;
 use std::collections::{HashMap, HashSet};
 
-type PartitionedJoinResult<T> = (Vec<(Geoid, Geometry, Vec<T>)>, Vec<JoinError>);
+type PartitionedJoinResult<T> = (Vec<(GeoIdentifier, Geometry, Vec<T>)>, Vec<JoinError>);
 type PartitionedFeatureJoinResult<T> = (
-    Vec<(Geoid, Geometry, Option<TigerAttributes>, Vec<T>)>,
+    Vec<(GeoIdentifier, Geometry, Option<TigerAttributes>, Vec<T>)>,
     Vec<JoinError>,
 );
 
-pub(crate) fn filter_to_geometries<T>(
-    rows: Vec<(Geoid, Vec<T>)>,
-    geometries: &[(Geoid, Geometry<f64>)],
-) -> Vec<(Geoid, Vec<T>)> {
+pub(crate) fn filter_to_geometries<K: Eq + std::hash::Hash, T>(
+    rows: Vec<(K, Vec<T>)>,
+    geometries: &[(K, Geometry<f64>)],
+) -> Vec<(K, Vec<T>)> {
     let matched: HashSet<_> = geometries.iter().map(|(geoid, _)| geoid).collect();
     rows.into_iter()
         .filter(|(geoid, _)| matched.contains(geoid))
         .collect()
 }
 
-/// joins a dataset with a geometry dataset. it is assumed that all Geoids in the data rows
+/// joins a dataset with a geometry dataset. it is assumed that all identifiers in the data rows
 /// are present in the tiger rows. this join builds an index over the geometries, steps through
 /// the data row iterator, and looks up the geometry in the index. the geometry value is cloned
 /// and added to a tuple with the original data.
 pub fn dataset_with_geometries<T>(
-    data_rows: Vec<(Geoid, Vec<T>)>,
-    tiger_rows: Vec<Vec<(Geoid, Geometry<f64>)>>,
+    data_rows: Vec<(GeoIdentifier, Vec<T>)>,
+    tiger_rows: Vec<Vec<(GeoIdentifier, Geometry<f64>)>>,
 ) -> Result<PartitionedJoinResult<T>, BamcensusError> {
     let features = tiger_rows
         .into_iter()
@@ -56,7 +56,7 @@ pub fn dataset_with_geometries<T>(
 
 /// Joins a dataset with TIGER features, preserving optional TIGER DBF attributes.
 pub fn dataset_with_features<T>(
-    data_rows: Vec<(Geoid, Vec<T>)>,
+    data_rows: Vec<(GeoIdentifier, Vec<T>)>,
     tiger_features: Vec<Vec<TigerFeature>>,
 ) -> Result<PartitionedFeatureJoinResult<T>, BamcensusError> {
     let mut pb = kdam::Bar::builder()
@@ -74,7 +74,7 @@ pub fn dataset_with_features<T>(
                 (feature.geometry, feature.attributes),
             )
         })
-        .collect::<HashMap<Geoid, (Geometry, Option<TigerAttributes>)>>();
+        .collect::<HashMap<GeoIdentifier, (Geometry, Option<TigerAttributes>)>>();
 
     let (join_dataset, join_errors) = data_rows
         .into_iter()
@@ -100,7 +100,7 @@ pub fn dataset_with_features<T>(
 type TigerLookupValue = (Geometry, Option<TigerAttributes>);
 
 fn lookup_od_endpoint<'a>(
-    tiger_lookup: &'a HashMap<Geoid, TigerLookupValue>,
+    tiger_lookup: &'a HashMap<GeoIdentifier, TigerLookupValue>,
     geoid: &Geoid,
     value_count: usize,
     enabled: bool,
@@ -108,10 +108,11 @@ fn lookup_od_endpoint<'a>(
     if !enabled {
         return Ok(None);
     }
-    match tiger_lookup.get(geoid) {
+    let id = GeoIdentifier::from(geoid.clone());
+    match tiger_lookup.get(&id) {
         Some(found) => Ok(Some(found)),
         None => Err(JoinError::MissingGeometry {
-            geoid: geoid.clone(),
+            geoid: id,
             value_count,
         }),
     }
@@ -138,7 +139,7 @@ pub fn od_dataset_with_features(
                 (feature.geometry, feature.attributes),
             )
         })
-        .collect::<HashMap<Geoid, (Geometry, Option<TigerAttributes>)>>();
+        .collect::<HashMap<GeoIdentifier, (Geometry, Option<TigerAttributes>)>>();
 
     let mut joined = Vec::new();
     let mut join_errors = Vec::new();

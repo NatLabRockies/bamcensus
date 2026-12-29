@@ -1,5 +1,5 @@
 use crate::error::BamcensusError;
-use bamcensus_core::model::identifier::{Geoid, GeoidType, StateCode};
+use bamcensus_core::model::identifier::{GeoIdentifier, GeoIdentifierType};
 use bamcensus_core::model::spatial::{RegionFilter, SpatialPredicate};
 use bamcensus_tiger::ops::geometry_io::parse_geometry_input;
 use clap::Args;
@@ -57,7 +57,7 @@ impl RegionCliArgs {
 
     pub fn to_region_filter(
         &self,
-        output_resolution: Option<GeoidType>,
+        output_resolution: Option<GeoIdentifierType>,
         allow_default_all_states: bool,
     ) -> Result<RegionFilter, BamcensusError> {
         if self.geoids.is_some() && self.polygon.is_some() {
@@ -84,15 +84,32 @@ impl RegionCliArgs {
                     "--geoids must not be empty".to_string(),
                 ));
             }
+            let non_geoid_res = output_resolution.filter(|res| {
+                matches!(
+                    res,
+                    GeoIdentifierType::UrbanArea
+                        | GeoIdentifierType::Cbsa
+                        | GeoIdentifierType::Csa
+                        | GeoIdentifierType::Zcta
+                )
+            });
             let geoids = trimmed
                 .split(',')
-                .map(|s| Geoid::try_from(s.trim()))
-                .collect::<Result<Vec<Geoid>, _>>()?;
-            return Ok(RegionFilter::Geoids(geoids));
+                .map(|s| {
+                    let s = s.trim();
+                    if !s.contains('=') {
+                        if let Some(res) = non_geoid_res {
+                            return res.identifier_from_str(s);
+                        }
+                    }
+                    GeoIdentifier::try_from(s)
+                })
+                .collect::<Result<Vec<GeoIdentifier>, _>>()?;
+            return Ok(RegionFilter::GeoIdentifiers(geoids));
         }
 
         if allow_default_all_states {
-            Ok(RegionFilter::Geoids(StateCode::all_state_geoids()))
+            Ok(RegionFilter::national())
         } else {
             Err(BamcensusError::InvalidCliArgs(
                 "either --geoids or --polygon must be provided".to_string(),
@@ -143,7 +160,22 @@ mod tests {
             min_overlap: None,
         };
         let filter = geoid_args.to_region_filter(None, false).unwrap();
-        assert!(matches!(filter, RegionFilter::Geoids(g) if g.len() == 2));
+        assert!(matches!(filter, RegionFilter::GeoIdentifiers(g) if g.len() == 2));
+
+        let ua_args = RegionCliArgs {
+            geoids: Some("23527".to_string()),
+            polygon: None,
+            spatial_predicate: "intersects".to_string(),
+            min_overlap: None,
+        };
+        let ua_filter = ua_args
+            .to_region_filter(Some(GeoIdentifierType::UrbanArea), false)
+            .unwrap();
+        assert!(matches!(
+            ua_filter,
+            RegionFilter::GeoIdentifiers(g)
+                if matches!(g.as_slice(), [GeoIdentifier::UrbanArea(_)])
+        ));
 
         let polygon_args = RegionCliArgs {
             geoids: None,
@@ -153,7 +185,7 @@ mod tests {
         };
         assert!(polygon_args.to_region_filter(None, false).is_err());
         let filter = polygon_args
-            .to_region_filter(Some(GeoidType::CensusTract), false)
+            .to_region_filter(Some(GeoIdentifierType::CensusTract), false)
             .unwrap();
         assert!(matches!(
             filter,
@@ -166,6 +198,6 @@ mod tests {
         let empty_args = RegionCliArgs::default();
         assert!(empty_args.to_region_filter(None, false).is_err());
         let all_states = empty_args.to_region_filter(None, true).unwrap();
-        assert!(matches!(all_states, RegionFilter::Geoids(g) if g.len() == 51));
+        assert!(matches!(all_states, RegionFilter::GeoIdentifiers(g) if g.len() == 51));
     }
 }

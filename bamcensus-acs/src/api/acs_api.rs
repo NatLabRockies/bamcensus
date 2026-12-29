@@ -1,7 +1,7 @@
 use crate::api::variables_api;
 use crate::error::AcsError;
 use crate::model::{AcsApiQueryParams, AcsType, AcsValue, AcsVariableRegistry, DeserializeGeoidFn};
-use bamcensus_core::model::identifier::Geoid;
+use bamcensus_core::model::identifier::GeoIdentifier;
 use bamcensus_core::ops::cache::DiskCache;
 use bamcensus_core::ops::http::{RetryClient, TransientError};
 use futures::{stream, StreamExt};
@@ -53,7 +53,7 @@ pub async fn validate_queries_with_cache(
 pub async fn batch_run(
     client: &RetryClient,
     queries: &[AcsApiQueryParams],
-) -> Result<Vec<(Geoid, Vec<AcsValue>)>, AcsError> {
+) -> Result<Vec<(GeoIdentifier, Vec<AcsValue>)>, AcsError> {
     batch_run_with_cache(client, &DiskCache::default(), queries).await
 }
 
@@ -62,7 +62,7 @@ pub async fn batch_run_with_cache(
     client: &RetryClient,
     cache: &DiskCache,
     queries: &[AcsApiQueryParams],
-) -> Result<Vec<(Geoid, Vec<AcsValue>)>, AcsError> {
+) -> Result<Vec<(GeoIdentifier, Vec<AcsValue>)>, AcsError> {
     validate_queries_with_cache(client, cache, queries).await?;
 
     let pb_builder = kdam::BarBuilder::default()
@@ -109,7 +109,7 @@ pub async fn batch_run_with_cache(
 pub async fn run(
     client: &RetryClient,
     query: &AcsApiQueryParams,
-) -> Result<Vec<(Geoid, Vec<AcsValue>)>, AcsError> {
+) -> Result<Vec<(GeoIdentifier, Vec<AcsValue>)>, AcsError> {
     run_with_cache(client, &DiskCache::default(), query).await
 }
 
@@ -118,7 +118,7 @@ pub async fn run_with_cache(
     client: &RetryClient,
     cache: &DiskCache,
     query: &AcsApiQueryParams,
-) -> Result<Vec<(Geoid, Vec<AcsValue>)>, AcsError> {
+) -> Result<Vec<(GeoIdentifier, Vec<AcsValue>)>, AcsError> {
     validate_queries_with_cache(client, cache, std::slice::from_ref(query)).await?;
     run_unvalidated(client, query).await
 }
@@ -130,7 +130,7 @@ pub async fn run_with_cache(
 pub async fn run_unvalidated(
     client: &RetryClient,
     query: &AcsApiQueryParams,
-) -> Result<Vec<(Geoid, Vec<AcsValue>)>, AcsError> {
+) -> Result<Vec<(GeoIdentifier, Vec<AcsValue>)>, AcsError> {
     let url = query.build_url()?;
 
     let json = client
@@ -257,8 +257,7 @@ fn validate_header(
 /// ```rust
 /// use bamcensus_acs::api::acs_api::deserialize;
 /// use bamcensus_acs::model::AcsGeoidQuery;
-/// use bamcensus_core::model::identifier::fips;
-/// use bamcensus_core::model::identifier::Geoid;
+/// use bamcensus_core::model::identifier::{fips, GeoIdentifier, Geoid};
 ///
 /// let data = r#"
 /// [
@@ -276,7 +275,7 @@ fn validate_header(
 /// let get_cols = vec![String::from("NAME"),String::from("B01001_001E")];
 /// let n_for_cols: usize = query.response_column_count();
 /// let (geoid, acs_values) = deserialize(&row, &get_cols, n_for_cols, deserialize_fn.clone()).unwrap();
-/// assert_eq!(geoid, Geoid::CountySubdivision(fips::State(48), fips::County(13), fips::CountySubdivision(90595)))
+/// assert_eq!(geoid, GeoIdentifier::from(Geoid::CountySubdivision(fips::State(48), fips::County(13), fips::CountySubdivision(90595))))
 ///
 /// ```
 ///
@@ -285,7 +284,7 @@ pub fn deserialize(
     get_cols: &[String],
     n_for_cols: usize,
     deserialize_fn: DeserializeGeoidFn,
-) -> Result<(Geoid, Vec<AcsValue>), AcsError> {
+) -> Result<(GeoIdentifier, Vec<AcsValue>), AcsError> {
     let n_get_cols = get_cols.len();
     let values = row
         .as_array()
@@ -320,7 +319,7 @@ pub fn deserialize(
 mod tests {
     use super::*;
     use crate::model::{AcsGeoidQuery, AcsType};
-    use bamcensus_core::model::identifier::GeoidType;
+    use bamcensus_core::model::identifier::{fips, GeoIdentifierType};
     use bamcensus_core::ops::http::{ExponentialBackoff, RetryConfig};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
@@ -328,7 +327,7 @@ mod tests {
     use tokio::net::TcpListener;
 
     fn test_query(base_url: String) -> Result<AcsApiQueryParams, AcsError> {
-        let for_query = AcsGeoidQuery::new(None, Some(GeoidType::State))?;
+        let for_query = AcsGeoidQuery::new(None, Some(GeoIdentifierType::State))?;
         Ok(AcsApiQueryParams::new(
             Some(base_url),
             2022,
@@ -462,7 +461,7 @@ mod tests {
             max_age_secs: None,
         });
         let client = RetryClient::new(RetryConfig::Disabled);
-        let for_query = AcsGeoidQuery::new(None, Some(GeoidType::State))?;
+        let for_query = AcsGeoidQuery::new(None, Some(GeoIdentifierType::State))?;
         let bad_query = AcsApiQueryParams::new(
             Some(base_url),
             2022,
@@ -480,6 +479,42 @@ mod tests {
         assert!(matches!(err, AcsError::InvalidVariables { .. }));
         // Only /variables.json was fetched; no ACS data request was sent.
         assert_eq!(hits.load(Ordering::SeqCst), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn builds_and_deserializes_non_geoid_queries() -> Result<(), AcsError> {
+        let ua_query = AcsGeoidQuery::new(None, Some(GeoIdentifierType::UrbanArea))?;
+        assert_eq!(ua_query.to_query_key(), "&for=urban%20area:*");
+        assert_eq!(ua_query.response_column_names(), vec!["urban area"]);
+
+        let row = serde_json::json!(["Denver--Aurora, CO Urban Area", "2686147", "23527"]);
+        let (id, vals) = deserialize(
+            &row,
+            &[String::from("NAME"), String::from("B01003_001E")],
+            ua_query.response_column_count(),
+            ua_query.build_deserialize_geoid_fn(),
+        )?;
+        assert_eq!(id, GeoIdentifier::UrbanArea(fips::UrbanArea(23527)));
+        assert_eq!(vals.len(), 2);
+
+        let exact_cbsa = AcsGeoidQuery::new(
+            Some(GeoIdentifier::Cbsa(fips::Cbsa(19740))),
+            None,
+        )?;
+        assert_eq!(
+            exact_cbsa.to_query_key(),
+            "&for=metropolitan%20statistical%20area/micropolitan%20statistical%20area:19740"
+        );
+
+        let csa_query = AcsGeoidQuery::new(None, Some(GeoIdentifierType::Csa))?;
+        assert_eq!(csa_query.to_query_key(), "&for=combined%20statistical%20area:*");
+
+        let zcta_query = AcsGeoidQuery::new(None, Some(GeoIdentifierType::Zcta))?;
+        assert_eq!(
+            zcta_query.to_query_key(),
+            "&for=zip%20code%20tabulation%20area:*"
+        );
         Ok(())
     }
 }

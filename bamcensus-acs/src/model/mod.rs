@@ -13,6 +13,6 @@ pub use acs_value::AcsValue;
 pub use acs_variable::{AcsVariableMeta, AcsVariableRegistry};
 
 use crate::error::AcsError;
-use bamcensus_core::model::identifier::Geoid;
+use bamcensus_core::model::identifier::GeoIdentifier;
 use std::rc::Rc;
-pub type DeserializeGeoidFn = Rc<dyn Fn(Vec<serde_json::Value>) -> Result<Geoid, AcsError>>;
+pub type DeserializeGeoidFn = Rc<dyn Fn(Vec<serde_json::Value>) -> Result<GeoIdentifier, AcsError>>;

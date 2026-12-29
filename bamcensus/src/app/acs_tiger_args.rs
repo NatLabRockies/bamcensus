@@ -5,7 +5,7 @@ use crate::model::output::OutputFormat;
 use crate::ops::output::write_acs_output;
 use bamcensus_acs::api::variables_api;
 use bamcensus_acs::model::AcsType;
-use bamcensus_core::model::identifier::GeoidType;
+use bamcensus_core::model::identifier::GeoIdentifierType;
 use bamcensus_core::ops::http::RetryClient;
 use clap::{Args, Parser, Subcommand};
 use itertools::Itertools;
@@ -36,7 +36,7 @@ pub struct AcsDownloadArgs {
     pub region: RegionCliArgs,
     /// produce output rows at the given geospatial resolution. original resolution if not specified.
     #[arg(short, long, alias = "aggregation")]
-    pub output_resolution: Option<GeoidType>,
+    pub output_resolution: Option<GeoIdentifierType>,
     /// year of ACS data / tiger lines data to retrieve
     #[arg(long)]
     pub year: u64,

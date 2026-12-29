@@ -1,6 +1,6 @@
-use crate::error::{geoid_err_to_py, spatial_err_to_py, tiger_err_to_py};
+use crate::error::{geo_identifier_err_to_py, spatial_err_to_py, tiger_err_to_py};
 use bamcensus_core::model::cache::{CacheConfig, CachePolicy};
-use bamcensus_core::model::identifier::{Geoid, GeoidType};
+use bamcensus_core::model::identifier::{GeoIdentifier, GeoIdentifierType, GeoidType};
 use bamcensus_core::model::spatial::{RegionFilter, SpatialPredicate};
 use bamcensus_core::ops::cache::DiskCache;
 use bamcensus_core::ops::http::RetryClient;
@@ -249,11 +249,18 @@ where
     })
 }
 
-pub fn get_output_resolution(map: Option<&Bound<'_, PyDict>>) -> PyResult<Option<GeoidType>> {
+pub fn get_output_resolution(map: Option<&Bound<'_, PyDict>>) -> PyResult<Option<GeoIdentifierType>> {
     if let Some(res) = get_opt_string_deserializable("wildcard", map)? {
         return Ok(Some(res));
     }
     get_opt_string_deserializable("output_resolution", map)
+}
+
+pub fn get_lodes_output_resolution(map: Option<&Bound<'_, PyDict>>) -> PyResult<Option<GeoidType>> {
+    get_output_resolution(map)?
+        .map(GeoidType::try_from)
+        .transpose()
+        .map_err(geo_identifier_err_to_py)
 }
 
 pub fn parse_spatial_predicate(
@@ -315,13 +322,31 @@ pub fn get_region_filter(map: Option<&Bound<'_, PyDict>>) -> PyResult<RegionFilt
         return RegionFilter::new_geometry(geometry, predicate).map_err(spatial_err_to_py);
     }
 
+    let output_resolution = get_output_resolution(map)?;
+    let non_geoid_res = output_resolution.filter(|res| {
+        matches!(
+            res,
+            GeoIdentifierType::UrbanArea
+                | GeoIdentifierType::Cbsa
+                | GeoIdentifierType::Csa
+                | GeoIdentifierType::Zcta
+        )
+    });
     let geoids = match geoids_opt {
         None => vec![],
         Some(geoids_string) => geoids_string
             .split(',')
-            .map(|s| Geoid::try_from(s.trim()))
+            .map(|s| {
+                let s = s.trim();
+                if !s.contains('=') {
+                    if let Some(res) = non_geoid_res {
+                        return res.identifier_from_str(s);
+                    }
+                }
+                GeoIdentifier::try_from(s)
+            })
             .collect::<Result<Vec<_>, _>>()
-            .map_err(geoid_err_to_py)?,
+            .map_err(geo_identifier_err_to_py)?,
     };
-    Ok(RegionFilter::Geoids(geoids))
+    Ok(RegionFilter::GeoIdentifiers(geoids))
 }

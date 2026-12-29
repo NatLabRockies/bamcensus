@@ -1,6 +1,8 @@
 use super::TigerResource;
 use crate::error::TigerError;
-use bamcensus_core::model::identifier::{Geoid, GeoidType, HasGeoidString};
+use bamcensus_core::model::identifier::{
+    GeoIdentifier, GeoIdentifierType, Geoid, GeoidType, HasGeoIdentifierType, HasGeoidString,
+};
 use std::{collections::HashSet, fmt::Display};
 
 /// builds [`super::TigerResource`] instances for valid combinations of TIGER/Lines
@@ -58,7 +60,10 @@ impl TigerResourceBuilder {
     /// batch operation that only returns the unique set of TigerUris required to cover
     /// the provided set of Geoids. this is the public API since we should only be
     /// downloading each file once. for details on implementation, see `create_resource`.
-    pub fn create_resources(&self, geoids: &[&Geoid]) -> Result<Vec<TigerResource>, TigerError> {
+    pub fn create_resources(
+        &self,
+        geoids: &[&GeoIdentifier],
+    ) -> Result<Vec<TigerResource>, TigerError> {
         let mut unique_uris: HashSet<TigerResource> = HashSet::new();
         for geoid in geoids {
             let uri = self.create_resource(geoid)?;
@@ -69,8 +74,8 @@ impl TigerResourceBuilder {
     }
 
     /// creates a [`TigerResource`].
-    /// in order to find the file matching this Geoid, we need to know what year
-    /// and how that file is labeled. this matches against all years/geoid types
+    /// in order to find the file matching this identifier, we need to know what year
+    /// and how that file is labeled. this matches against all years/identifier types
     /// to produce valid file URIs.
     ///
     /// # Example
@@ -80,14 +85,14 @@ impl TigerResourceBuilder {
     ///
     /// ```rust
     /// use bamcensus_tiger::model::{TigerResourceBuilder, TigerResource};
-    /// use bamcensus_core::model::identifier::{fips, Geoid, GeoidType};
+    /// use bamcensus_core::model::identifier::{fips, GeoIdentifier, GeoIdentifierType, Geoid, GeoidType};
     ///
     /// let builder = TigerResourceBuilder::Tiger2010Format { year: 2011 };
-    /// let geoid = Geoid::CountySubdivision(
+    /// let geoid = GeoIdentifier::from(Geoid::CountySubdivision(
     ///     fips::State(48),
     ///     fips::County(13),
     ///     fips::CountySubdivision(90595)
-    /// );
+    /// ));
     /// let uri = builder.create_resource(&geoid).unwrap();
     /// let expected_uri = format!(
     ///     "{}/TIGER2011/COUSUB/tl_2011_48_cousub.zip",
@@ -96,12 +101,63 @@ impl TigerResourceBuilder {
     /// let expected_file_scope = GeoidType::State;
     /// let expected = TigerResource::new(
     ///     expected_uri,
-    ///     GeoidType::CountySubdivision,
+    ///     GeoIdentifierType::CountySubdivision,
     ///     Some(expected_file_scope)
     /// );
     /// assert_eq!(uri, expected);
     /// ```
-    pub fn create_resource(&self, geoid: &Geoid) -> Result<TigerResource, TigerError> {
+    pub fn create_resource(&self, identifier: &GeoIdentifier) -> Result<TigerResource, TigerError> {
+        match identifier {
+            GeoIdentifier::Geoid(geoid) => self.create_geoid_resource(geoid),
+            GeoIdentifier::UrbanArea(_)
+            | GeoIdentifier::Cbsa(_)
+            | GeoIdentifier::Csa(_)
+            | GeoIdentifier::Zcta(_) => {
+                let id_type = identifier.geo_identifier_type();
+                let suffix = match (self, id_type) {
+                    (TigerResourceBuilder::Tiger2010, _) => {
+                        return Err(TigerError::UnsupportedGeography {
+                            year: 2010,
+                            identifier_type: id_type,
+                        });
+                    }
+                    (TigerResourceBuilder::Tiger2010Format { year }, GeoIdentifierType::UrbanArea) => {
+                        format!("UAC/tl_{year}_us_uac10.zip")
+                    }
+                    (TigerResourceBuilder::Tiger2010Format { year }, GeoIdentifierType::Cbsa) => {
+                        format!("CBSA/tl_{year}_us_cbsa.zip")
+                    }
+                    (TigerResourceBuilder::Tiger2010Format { year }, GeoIdentifierType::Csa) => {
+                        format!("CSA/tl_{year}_us_csa.zip")
+                    }
+                    (TigerResourceBuilder::Tiger2010Format { year }, GeoIdentifierType::Zcta) => {
+                        format!("ZCTA5/tl_{year}_us_zcta510.zip")
+                    }
+                    (TigerResourceBuilder::Tiger2020Format { year }, GeoIdentifierType::UrbanArea) => {
+                        if *year >= 2022 {
+                            format!("UAC/tl_{year}_us_uac20.zip")
+                        } else {
+                            format!("UAC/tl_{year}_us_uac10.zip")
+                        }
+                    }
+                    (TigerResourceBuilder::Tiger2020Format { year }, GeoIdentifierType::Cbsa) => {
+                        format!("CBSA/tl_{year}_us_cbsa.zip")
+                    }
+                    (TigerResourceBuilder::Tiger2020Format { year }, GeoIdentifierType::Csa) => {
+                        format!("CSA/tl_{year}_us_csa.zip")
+                    }
+                    (TigerResourceBuilder::Tiger2020Format { year }, GeoIdentifierType::Zcta) => {
+                        format!("ZCTA520/tl_{year}_us_zcta520.zip")
+                    }
+                    _ => unreachable!("handled by outer Geoid match"),
+                };
+                let uri = format!("{}/{suffix}", self.base_url());
+                Ok(TigerResource::new(uri, id_type, None))
+            }
+        }
+    }
+
+    fn create_geoid_resource(&self, geoid: &Geoid) -> Result<TigerResource, TigerError> {
         let suffix: String = match (self, geoid) {
             //// ~~~~ 2010 ~~~~ ////
             // 2010 has two versions, one in 2000 format, one in 2010 format
@@ -252,7 +308,7 @@ impl TigerResourceBuilder {
 
         let prefix = self.base_url();
         let uri = format!("{prefix}/{suffix}");
-        let geoid_type = geoid.geoid_type();
+        let geoid_type = GeoIdentifierType::from(geoid.geoid_type());
         // let geoid_column_name = self.geoid_shapefile_colname(&suffix);
         let tiger_uri = TigerResource::new(uri, geoid_type, file_scope); //, geoid_column_name);
         Ok(tiger_uri)

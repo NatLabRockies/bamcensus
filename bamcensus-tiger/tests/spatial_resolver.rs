@@ -1,6 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use bamcensus_core::model::identifier::{fips, Geoid, GeoidType, HasGeoidString};
+use bamcensus_core::model::identifier::{
+    fips, GeoIdentifier, GeoIdentifierType, Geoid, HasGeoIdentifierString,
+};
 use bamcensus_core::model::spatial::SpatialPredicate;
 use bamcensus_core::ops::http::RetryClient;
 use bamcensus_tiger::model::TigerResourceBuilder;
@@ -80,6 +82,7 @@ fn build_fixtures(root: &Path) {
             "TIGER2020/TABBLOCK20/tl_2020_08_tabblock20.zip",
             "080310001000001",
         ),
+        ("TIGER2020/UAC/tl_2020_us_uac10.zip", "23527"),
     ] {
         write_archive(root, path, &[(geoid, square(2.0, 2.0, 3.0, 3.0))]);
     }
@@ -87,7 +90,7 @@ fn build_fixtures(root: &Path) {
     let mut states = Geoid::all_states();
     states.extend([60, 66, 69, 72, 78].map(|s| Geoid::State(fips::State(s))));
     for state in states {
-        let code = state.geoid_string();
+        let code = state.geo_identifier_string();
         let polygon = if code == "08" {
             square(0.0, 0.0, 10.0, 10.0)
         } else {
@@ -133,7 +136,7 @@ fn resolves_cached_archives_offline_for_both_vintages() {
                     &client,
                     &builder,
                     &query,
-                    GeoidType::CensusTract,
+                    GeoIdentifierType::CensusTract,
                     SpatialPredicate::Within,
                     None,
                 )
@@ -141,12 +144,12 @@ fn resolves_cached_archives_offline_for_both_vintages() {
                 .unwrap();
                 assert!(within
                     .parent_geoids
-                    .contains(&Geoid::try_from("08031").unwrap()));
+                    .contains(&GeoIdentifier::try_from("08031").unwrap()));
                 assert_eq!(
                     within
                         .matched_geometries
                         .iter()
-                        .map(|(g, _)| g.geoid_string())
+                        .map(|(g, _)| g.geo_identifier_string())
                         .collect::<Vec<_>>(),
                     vec!["08031000100"]
                 );
@@ -154,7 +157,7 @@ fn resolves_cached_archives_offline_for_both_vintages() {
                     &client,
                     &builder,
                     &query,
-                    GeoidType::CensusTract,
+                    GeoIdentifierType::CensusTract,
                     SpatialPredicate::CentroidWithin,
                     None,
                 )
@@ -165,7 +168,7 @@ fn resolves_cached_archives_offline_for_both_vintages() {
                     &client,
                     &builder,
                     &query,
-                    GeoidType::CensusTract,
+                    GeoIdentifierType::CensusTract,
                     SpatialPredicate::Intersects,
                     None,
                 )
@@ -175,19 +178,20 @@ fn resolves_cached_archives_offline_for_both_vintages() {
                     intersects.matched_geometries.len(),
                     if year == 2020 { 2 } else { 1 }
                 );
-                let geoid = Geoid::try_from("08031000100").unwrap();
+                let geoid = GeoIdentifier::try_from("08031000100").unwrap();
                 let existing = tiger_api::run(&client, &builder, &[&geoid]).await.unwrap();
                 assert_eq!(existing.into_iter().next().unwrap().unwrap().len(), 1);
             }
 
             let builder = TigerResourceBuilder::new(2020).unwrap();
             for (target, expected) in [
-                (GeoidType::State, "08"),
-                (GeoidType::County, "08031"),
-                (GeoidType::Place, "0812345"),
-                (GeoidType::CountySubdivision, "0803112345"),
-                (GeoidType::BlockGroup, "080310001001"),
-                (GeoidType::Block, "080310001000001"),
+                (GeoIdentifierType::State, "08"),
+                (GeoIdentifierType::County, "08031"),
+                (GeoIdentifierType::Place, "0812345"),
+                (GeoIdentifierType::CountySubdivision, "0803112345"),
+                (GeoIdentifierType::BlockGroup, "080310001001"),
+                (GeoIdentifierType::Block, "080310001000001"),
+                (GeoIdentifierType::UrbanArea, "23527"),
             ] {
                 let result = resolve_polygon(
                     &client,
@@ -203,7 +207,7 @@ fn resolves_cached_archives_offline_for_both_vintages() {
                     result
                         .matched_geometries
                         .iter()
-                        .map(|(g, _)| g.geoid_string())
+                        .map(|(g, _)| g.geo_identifier_string())
                         .collect::<Vec<_>>(),
                     vec![expected]
                 );
@@ -213,7 +217,7 @@ fn resolves_cached_archives_offline_for_both_vintages() {
                 &client,
                 &builder,
                 &no_match,
-                GeoidType::CensusTract,
+                GeoIdentifierType::CensusTract,
                 SpatialPredicate::Intersects,
                 None,
             )
@@ -227,7 +231,7 @@ fn resolves_cached_archives_offline_for_both_vintages() {
                 &client,
                 &TigerResourceBuilder::new(2020).unwrap(),
                 &query_in_hole,
-                GeoidType::CensusTract,
+                GeoIdentifierType::CensusTract,
                 SpatialPredicate::CentroidWithin,
                 None,
             )
@@ -235,12 +239,12 @@ fn resolves_cached_archives_offline_for_both_vintages() {
             .unwrap();
             assert!(result
                 .parent_geoids
-                .contains(&Geoid::try_from("06001").unwrap()));
+                .contains(&GeoIdentifier::try_from("06001").unwrap()));
             assert_eq!(
                 result
                     .matched_geometries
                     .iter()
-                    .map(|(g, _)| g.geoid_string())
+                    .map(|(g, _)| g.geo_identifier_string())
                     .collect::<Vec<_>>(),
                 vec!["06001000100"]
             );
@@ -249,7 +253,7 @@ fn resolves_cached_archives_offline_for_both_vintages() {
                 &client,
                 &TigerResourceBuilder::new(2020).unwrap(),
                 &query_in_hole,
-                GeoidType::CensusTract,
+                GeoIdentifierType::CensusTract,
                 SpatialPredicate::CentroidWithin,
                 std::num::NonZeroUsize::new(1),
             )
@@ -294,7 +298,7 @@ fn resolves_a_real_state_archive() {
                 &client,
                 &builder,
                 &query,
-                GeoidType::State,
+                GeoIdentifierType::State,
                 SpatialPredicate::Intersects,
                 None,
             )
@@ -304,7 +308,7 @@ fn resolves_a_real_state_archive() {
                 result
                     .matched_geometries
                     .iter()
-                    .map(|(g, _)| g.geoid_string())
+                    .map(|(g, _)| g.geo_identifier_string())
                     .collect::<Vec<_>>(),
                 vec!["08"]
             );
@@ -320,7 +324,7 @@ fn resolves_a_real_state_archive() {
                 &offline_client,
                 &builder,
                 &query,
-                GeoidType::State,
+                GeoIdentifierType::State,
                 SpatialPredicate::Intersects,
                 None,
             )
@@ -332,7 +336,7 @@ fn resolves_a_real_state_archive() {
                 &client,
                 &builder,
                 &query,
-                GeoidType::CensusTract,
+                GeoIdentifierType::CensusTract,
                 SpatialPredicate::Intersects,
                 None,
             )
@@ -341,7 +345,7 @@ fn resolves_a_real_state_archive() {
             assert!(!tracts.matched_geometries.is_empty());
             assert!(tracts
                 .parent_geoids
-                .contains(&Geoid::try_from("08031").unwrap()));
+                .contains(&GeoIdentifier::try_from("08031").unwrap()));
             let matched_geoid = &tracts.matched_geometries[0].0;
             let direct = tiger_api::run(&offline_client, &builder, &[matched_geoid])
                 .await
@@ -354,7 +358,7 @@ fn resolves_a_real_state_archive() {
                 &offline_client,
                 &builder,
                 &query,
-                GeoidType::CensusTract,
+                GeoIdentifierType::CensusTract,
                 SpatialPredicate::Intersects,
                 None,
             )

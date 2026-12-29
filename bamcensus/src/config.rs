@@ -121,7 +121,7 @@ impl AcsTigerConfig {
             acs_type: self.acs_type,
             acs_get_query: self.acs_categories.clone(),
             region,
-            output_resolution: Some(self.acs_resolution),
+            output_resolution: Some(self.acs_resolution.into()),
             acs_token: self.resolve_api_token(),
             keep_tiger_fields: self.keep_tiger_fields,
         }
@@ -439,7 +439,7 @@ impl LodesOdTigerConfig {
 mod tests {
     use super::*;
     use bamcensus_acs::model::AcsGeoidQuery;
-    use bamcensus_core::model::identifier::Geoid;
+    use bamcensus_core::model::identifier::{GeoIdentifier, GeoIdentifierType};
 
     #[test]
     fn acs_tiger_config_default_matches_empty_json_deserialization() {
@@ -463,15 +463,15 @@ mod tests {
             AcsTigerConfig::default(),
             serde_json::from_str::<AcsTigerConfig>("{}").unwrap(),
         ];
-        let state = Geoid::try_from("08").unwrap();
+        let state = GeoIdentifier::try_from("08").unwrap();
         for config in configs {
             for region in [
-                RegionFilter::Geoids(vec![state.clone()]),
+                RegionFilter::GeoIdentifiers(vec![state.clone()]),
                 RegionFilter::national(),
             ] {
                 let params = config.to_region_query_params(region);
-                let RegionFilter::Geoids(geoids) = params.region else {
-                    panic!("expected GEOID region");
+                let RegionFilter::GeoIdentifiers(geoids) = params.region else {
+                    panic!("expected GeoIdentifiers region");
                 };
                 assert!(!geoids.is_empty());
                 for geoid in geoids {
@@ -479,7 +479,7 @@ mod tests {
                     assert!(query.to_query_key().contains("&for=county:*"));
                 }
             }
-            assert!(AcsGeoidQuery::new(None, Some(config.acs_resolution)).is_ok());
+            assert!(AcsGeoidQuery::new(None, Some(config.acs_resolution.into())).is_ok());
         }
     }
 
@@ -487,9 +487,9 @@ mod tests {
     fn acs_resolution_can_be_explicitly_set_to_block_group() {
         let config: AcsTigerConfig =
             serde_json::from_str(r#"{"acs_resolution":"block_group"}"#).unwrap();
-        let county = Geoid::try_from("08001").unwrap();
-        let params = config.to_region_query_params(RegionFilter::Geoids(vec![county.clone()]));
-        assert_eq!(params.output_resolution, Some(GeoidType::BlockGroup));
+        let county = GeoIdentifier::try_from("08001").unwrap();
+        let params = config.to_region_query_params(RegionFilter::GeoIdentifiers(vec![county.clone()]));
+        assert_eq!(params.output_resolution, Some(GeoIdentifierType::BlockGroup));
         let query = AcsGeoidQuery::new(Some(county), params.output_resolution).unwrap();
         assert_eq!(
             query.to_query_key(),
@@ -566,11 +566,11 @@ mod tests {
             api_token: Some("secret_token".to_string()),
             keep_tiger_fields: false,
         };
-        let region = RegionFilter::Geoids(vec![Geoid::try_from("08").unwrap()]);
+        let region = RegionFilter::GeoIdentifiers(vec![GeoIdentifier::try_from("08").unwrap()]);
         let params = cfg.to_region_query_params(region.clone());
         assert_eq!(params.year, 2023);
         assert_eq!(params.acs_type, AcsType::OneYear);
-        assert_eq!(params.output_resolution, Some(GeoidType::County));
+        assert_eq!(params.output_resolution, Some(GeoIdentifierType::County));
         assert_eq!(params.region, region);
         assert_eq!(params.acs_token.as_deref(), Some("secret_token"));
     }

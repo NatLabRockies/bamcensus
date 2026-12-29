@@ -12,7 +12,16 @@ Every US Census geographic unit has a hierarchical **GEOID**—a zero-padded str
 | `BlockGroup` | `block-group` | `"block_group"` | 12 | `080590098001` |
 | `Block` | `block` | `"block"` | 15 | `080590098001001` |
 
-> **Important:** Always treat GEOIDs as **strings**, never integers, so leading zeros (such as `06` for California or `08` for Colorado) are preserved.
+ACS and TIGER workflows also support national (non-state-nested) `GeoIdentifierType` resolutions:
+
+| `GeoIdentifierType` | CLI Value | Python Value | Digits | Example |
+| :--- | :--- | :--- | :--- | :--- |
+| `UrbanArea` | `urban-area` | `"urban_area"` | 5 | `urban_area=23527` (Denver--Aurora, CO) |
+| `Cbsa` | `cbsa` | `"cbsa"` | 5 | `cbsa=19740` (Denver-Aurora-Centennial, CO) |
+| `Csa` | `csa` | `"csa"` | 3 | `csa=216` (Denver-Aurora, CO) |
+| `Zcta` | `zcta` | `"zcta"` | 5 | `zcta=80202` |
+
+> **Important:** Always treat GEOIDs and geographic identifiers as **strings**, never integers, so leading zeros (such as `06` for California or `00001` for an Urban Area) are preserved. Because 5-digit `UrbanArea`, `Cbsa`, and `Zcta` codes share the same length as `County` GEOIDs, prefix them with `<type>=` (e.g., `urban_area=23527`) or pair bare codes with `--output-resolution` / `output_resolution`.
 
 ---
 

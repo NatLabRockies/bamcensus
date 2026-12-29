@@ -2,7 +2,7 @@ use crate::model::acs_tiger_row::AcsTigerRow;
 use crate::model::lodes_od_tiger_row::LodesOdTigerRow;
 use crate::model::lodes_wac_tiger_row::LodesWacTigerRow;
 use crate::model::od_join::OdJoin;
-use bamcensus_core::model::identifier::{Geoid, HasGeoidString};
+use bamcensus_core::model::identifier::{GeoIdentifier, HasGeoIdentifierString, HasGeoidString};
 use bamcensus_tiger::model::{TigerAttributes, TigerFieldValue};
 use clap::ValueEnum;
 use geo::{Geometry, GeometryCollection};
@@ -178,7 +178,7 @@ pub fn pivot_acs_rows(rows: Vec<AcsTigerRow>) -> Vec<OutputFeature> {
     let mut tiger_by_idx: Vec<Option<TigerAttributes>> = Vec::new();
 
     for row in rows {
-        let geoid = row.geoid.geoid_string();
+        let geoid = row.geoid.geo_identifier_string();
         let tiger_attrs = row.tiger_attributes;
         let idx = if let Some(&idx) = index_by_geoid.get(&geoid) {
             if tiger_by_idx[idx].is_none() {
@@ -382,11 +382,11 @@ pub fn pivot_lodes_od_rows(rows: Vec<LodesOdTigerRow>, od_join: OdJoin) -> Vec<O
 
 /// Build wide-format [`OutputFeature`]s from TIGER geometries and optional attributes.
 pub fn features_from_tiger(
-    rows: Vec<(Geoid, Geometry<f64>, Option<TigerAttributes>)>,
+    rows: Vec<(GeoIdentifier, Geometry<f64>, Option<TigerAttributes>)>,
 ) -> Vec<OutputFeature> {
     rows.into_iter()
         .map(|(geoid, geometry, attrs)| {
-            let geoid_str = geoid.geoid_string();
+            let geoid_str = geoid.geo_identifier_string();
             let mut properties = BTreeMap::new();
             properties.insert("geoid".to_string(), OutputValue::String(geoid_str.clone()));
             if let Some(attrs) = attrs {

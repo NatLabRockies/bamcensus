@@ -179,7 +179,9 @@ impl LodesTigerCli {
 async fn run_wac(args: &LodesTigerWacApi) -> Result<(), BamcensusError> {
     let wildcard = args.output_resolution;
     let region_resolution = wildcard.or(Some(GeoidType::Block));
-    let region = args.region.to_region_filter(region_resolution, true)?;
+    let region = args
+        .region
+        .to_region_filter(region_resolution.map(Into::into), true)?;
     let dataset = LodesDataset::WAC {
         edition: args.edition,
         job_type: args.jobtype,
@@ -252,7 +254,9 @@ async fn run_wac(args: &LodesTigerWacApi) -> Result<(), BamcensusError> {
 async fn run_rac(args: &LodesTigerRacApi) -> Result<(), BamcensusError> {
     let wildcard = args.output_resolution;
     let region_resolution = wildcard.or(Some(GeoidType::Block));
-    let region = args.region.to_region_filter(region_resolution, true)?;
+    let region = args
+        .region
+        .to_region_filter(region_resolution.map(Into::into), true)?;
     let dataset = LodesDataset::RAC {
         edition: args.edition,
         job_type: args.jobtype,
@@ -315,7 +319,9 @@ async fn run_rac(args: &LodesTigerRacApi) -> Result<(), BamcensusError> {
 async fn run_od(args: &LodesTigerOdApi) -> Result<(), BamcensusError> {
     let wildcard = args.output_resolution;
     let region_resolution = wildcard.or(Some(GeoidType::Block));
-    let region = args.region.to_region_filter(region_resolution, true)?;
+    let region = args
+        .region
+        .to_region_filter(region_resolution.map(Into::into), true)?;
     let dataset = LodesDataset::OD {
         edition: args.edition,
         job_type: args.jobtype,
@@ -446,9 +452,12 @@ mod tests {
         };
         let region = wac
             .region
-            .to_region_filter(wac.output_resolution.or(Some(GeoidType::Block)), true)
+            .to_region_filter(
+                wac.output_resolution.or(Some(GeoidType::Block)).map(Into::into),
+                true,
+            )
             .unwrap();
-        assert!(matches!(region, RegionFilter::Geoids(geoids) if geoids.len() == 51));
+        assert!(matches!(region, RegionFilter::GeoIdentifiers(geoids) if geoids.len() == 51));
 
         assert!(LodesTigerCli::try_parse_from([
             "lodes_tiger_app",
